@@ -21,8 +21,8 @@ value; `make repo REPO=~/other/project` and `make trigger TRIGGER="ok computer"`
 `make ARGS='--trigger "ok computer"'` uses another trigger for a single run. Case, accents and
 punctuation between words are ignored in the trigger.
 
-Requirements: Linux with PipeWire or PulseAudio (`parec`), `uv`, an authenticated Claude Code
-(`claude`) and, preferably, an NVIDIA GPU.
+Requirements: Linux with PipeWire or PulseAudio (`parec`), `uv`, Claude Code (`claude`) and,
+preferably, an NVIDIA GPU. If `claude` is not logged in, earshot starts the login when it opens.
 
 ## How it works
 

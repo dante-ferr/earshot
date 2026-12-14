@@ -212,6 +212,16 @@ def read_context(repo):
     return "\n".join(parts)
 
 
+def ensure_login():
+    """Open Claude's login if it has none. Return whether it is logged in afterwards."""
+    status = ["claude", "auth", "status"]
+    if subprocess.run(status, capture_output=True).returncode == 0:
+        return True
+    print("Claude is not logged in. Starting the login.", flush=True)
+    subprocess.run(["claude", "auth", "login"])
+    return subprocess.run(status, capture_output=True).returncode == 0
+
+
 def ask_claude(question, history, repo, model):
     prompt = (
         f"{read_context(repo)}\n\n"
@@ -290,6 +300,9 @@ def main():
         parser.error(str(error))
     except EOFError:
         parser.error("nothing saved and no input to ask: pass the repository and --trigger")
+    # Now, rather than failing on the first question.
+    if not args.no_answer and not ensure_login():
+        parser.error("Claude is not logged in: run 'claude auth login'")
 
     # Download before choosing the device, so a network failure does not look like a missing GPU.
     model_path = args.whisper if Path(args.whisper).is_dir() else download_model(args.whisper)
