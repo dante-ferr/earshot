@@ -19,7 +19,8 @@ The first run asks for the repository and the trigger (there are no defaults) an
 `~/.config/earshot/` (under `$XDG_CONFIG_HOME` if set). `make repo` and `make trigger` ask for a new
 value; `make repo REPO=~/other/project` and `make trigger TRIGGER="ok computer"` set it directly.
 `make ARGS='--trigger "ok computer"'` uses another trigger for a single run. Case, accents and
-punctuation between words are ignored in the trigger.
+punctuation between words are ignored in the trigger,
+and, in Portuguese, so are spellings that sound alike ("Danchi" for "Dante").
 
 Requirements: Linux with PipeWire or PulseAudio (`parec`), `uv`, Claude Code (`claude`) and,
 preferably, an NVIDIA GPU. If `claude` is not logged in, earshot starts the login when it opens.
@@ -29,15 +30,21 @@ preferably, an NVIDIA GPU. If `claude` is not logged in, earshot starts the logi
 1. `parec` captures the sound output (not the microphone).
 2. Voice activity detection splits it into utterances; 1.5 s of silence ends one (`--pause`).
 3. `faster-whisper` transcribes locally. The spoken language defaults to Portuguese (`--language`).
-4. If an utterance has the trigger, the question is what follows it. If the trigger is said alone,
-   the next utterance counts, as long as it starts within 8 s.
-5. `claude -p` receives the question, the 4 previous utterances, the repository's `README.md` and
-   `docs/**/*.md`. It can only read files in that repository.
+4. From the utterance with the trigger on, the speech is gathered into a passage, which is sent once
+   it goes quiet: after 2.5 s if it ends in a question mark, after 5 s otherwise, after 8 s if only
+   the trigger was said. Speech that starts within 25 s of it still counts, up to 60 s after the
+   trigger, so a late question is not lost.
+5. `claude -p` receives the passage, the 8 utterances before it, the repository's `README.md` and
+   `docs/**/*.md`, and decides whether something is being asked: the question may come before or
+   after the trigger, with explanations in between. If nothing is asked, earshot stays silent. It
+   can only read files in that repository.
+
+`make test` runs the tests of the trigger logic.
 
 Script options: `uv run earshot.py --help`, passed through with `make ARGS="..."`.
 
 ## Privacy
 
-Audio never leaves your machine and nothing is recorded. For each detected question, its
-transcript, the previous utterances and the documents are sent to Anthropic. Tell the people in the
+Audio never leaves your machine and nothing is recorded. Each time the trigger is heard, the
+transcript around it, the previous utterances and the documents are sent to Anthropic. Tell the people in the
 conversation.

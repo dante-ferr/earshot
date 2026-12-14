@@ -5,10 +5,13 @@ ARGS    ?=
 
 EARSHOT = uv run earshot.py $(if $(REPO),"$(REPO)") --whisper "$(WHISPER)" $(ARGS)
 
-.PHONY: run transcribe repo trigger setup help
+.PHONY: run test transcribe repo trigger setup help
 
 run: ## Listen and answer (default)
 	$(EARSHOT)
+
+test: ## Run the tests
+	uv run python -m unittest -v
 
 transcribe: ## Only transcribe and detect, without calling Claude
 	$(EARSHOT) --no-answer
