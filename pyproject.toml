@@ -1,7 +1,7 @@
 [project]
 name = "earshot"
 version = "0.1.0"
-description = "Listens to the system audio and answers questions addressed to a name, based on a repository."
+description = "Listens to the system audio and answers questions marked by a trigger phrase, based on a repository."
 requires-python = "==3.12.*"
 dependencies = [
     "av<17",  # faster-whisper still uses arguments removed in newer releases

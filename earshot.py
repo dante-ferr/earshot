@@ -1,7 +1,8 @@
-"""Listen to the system audio and, on hearing the name followed by a question, ask Claude."""
+"""Listen to the system audio and, on hearing the trigger followed by a question, ask Claude."""
 
 import argparse
 import ctypes
+import os
 import queue
 import re
 import shutil
@@ -21,8 +22,9 @@ from faster_whisper.vad import VadOptions, get_speech_timestamps
 RATE = 16000
 CHUNK = RATE // 2  # samples read at a time (0.5 s)
 MAX_UTTERANCE = 30 * RATE
-FOLLOW_UP_WINDOW = 8.0  # seconds for the question to start after the name is said alone
+FOLLOW_UP_WINDOW = 8.0  # seconds for the question to start after the trigger is said alone
 MAX_CONTEXT_BYTES = 300_000
+PUNCTUATION = ",.:;!?-–—"
 
 SYSTEM_PROMPT = """You answer questions overheard in a conversation about the repository in the \
 current directory. Reply in the language of the question. The answer is read in a hurry: start \
@@ -98,22 +100,31 @@ def fold(text):
     return "".join(unicodedata.normalize("NFD", c)[0] for c in text).lower()
 
 
-class Trigger:
-    """Decide when an utterance holds a question addressed to the name."""
+def trigger_words(text):
+    """Split a trigger into its words, without the punctuation around them."""
+    return [word for part in fold(text).split() if (word := part.strip(PUNCTUATION))]
 
-    def __init__(self, name):
-        self.pattern = re.compile(rf"\b{re.escape(fold(name))}s?\b")
+
+class Trigger:
+    """Decide when an utterance holds a question marked by the trigger text."""
+
+    def __init__(self, text):
+        words = trigger_words(text)
+        # The transcription may punctuate between the words ("ok, computer").
+        body = f"[\\s{re.escape(PUNCTUATION)}]+".join(map(re.escape, words))
+        plural = "s?" if words[-1][-1].isalnum() else ""
+        self.pattern = re.compile(rf"(?<!\w){body}{plural}(?!\w)")
         self.waiting_since = None
 
     def feed(self, text, start, end):
         """Return the question, or None."""
         match = self.pattern.search(fold(text))
         if match:
-            after = text[match.end() :].strip(" ,.:;!?-–—")
+            after = text[match.end() :].strip(" " + PUNCTUATION)
             if len(after.split()) >= 2:
                 self.waiting_since = None
                 return text[match.start() :].strip()
-            # "..., Dante?": the question came before the name.
+            # "..., <trigger>?": the question came before the trigger.
             if text.rstrip().endswith("?") and len(text[: match.start()].split()) >= 3:
                 self.waiting_since = None
                 return text.strip()
@@ -125,6 +136,64 @@ class Trigger:
             if waited <= FOLLOW_UP_WINDOW:
                 return text.strip()
         return None
+
+
+def check_trigger(text):
+    """Return the trigger to use, or raise ValueError."""
+    if not trigger_words(text):
+        raise ValueError("the trigger needs at least one word")
+    return text.strip()
+
+
+def check_repo(text):
+    """Return the repository's absolute path, or raise ValueError."""
+    path = Path(text.strip()).expanduser().resolve()
+    if not text.strip() or not path.is_dir():
+        raise ValueError(f"repository not found: {text.strip()}")
+    return str(path)
+
+
+# What is saved between runs: how to check it and how to ask for it.
+SETTINGS = {
+    "repo": (check_repo, "Repository to answer about (path)"),
+    "trigger": (check_trigger, "Trigger (word or phrase that marks a question, such as your name)"),
+}
+
+
+def setting_path(key):
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    return config / "earshot" / key
+
+
+def save_setting(key, value):
+    path = setting_path(key)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(value + "\n")
+    print(f"Saved {key} '{value}' in {path}")
+
+
+def ask_setting(key):
+    """Ask until the answer is valid, save it and return it."""
+    check, question = SETTINGS[key]
+    while True:
+        try:
+            value = check(input(f"{question}: "))
+            break
+        except ValueError as error:
+            print(error)
+    save_setting(key, value)
+    return value
+
+
+def saved_setting(key):
+    """Return what an earlier run saved, asking if there is nothing valid."""
+    path = setting_path(key)
+    if path.is_file():
+        try:
+            return SETTINGS[key][0](path.read_text())
+        except ValueError as error:
+            print(f"warning: saved {key}: {error}", file=sys.stderr)
+    return ask_setting(key)
 
 
 def read_context(repo):
@@ -178,8 +247,14 @@ def answer_worker(questions, repo, model, notify):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("repo", type=Path, help="repository the answers are based on")
-    parser.add_argument("--name", default="Dante", help="word that triggers an answer")
+    parser.add_argument("repo", nargs="?", help="repository the answers are based on, for this "
+                        "run only (default: the saved one, asked on the first run)")
+    parser.add_argument("--trigger", help="word or phrase that triggers an answer, for this run "
+                        "only (default: the saved one, asked on the first run)")
+    parser.add_argument("--set-repo", nargs="?", const="", metavar="PATH",
+                        help="save another repository and exit (asks if PATH is omitted)")
+    parser.add_argument("--set-trigger", nargs="?", const="", metavar="TEXT",
+                        help="save another trigger and exit (asks if TEXT is omitted)")
     parser.add_argument("--language", default="pt", help="spoken language")
     parser.add_argument("--whisper", default="large-v3-turbo", help="transcription model")
     parser.add_argument("--model", default="sonnet", help="Claude model")
@@ -190,12 +265,31 @@ def main():
     parser.add_argument("--no-answer", action="store_true", help="only transcribe and detect")
     args = parser.parse_args()
 
-    repo = args.repo.expanduser().resolve()
-    if not repo.is_dir():
-        parser.error(f"repository not found: {repo}")
+    changes = {"repo": args.set_repo, "trigger": args.set_trigger}
+    changes = {key: value for key, value in changes.items() if value is not None}
+    if changes:
+        try:
+            for key, value in changes.items():
+                if value:
+                    save_setting(key, SETTINGS[key][0](value))
+                else:
+                    ask_setting(key)
+        except ValueError as error:
+            parser.error(str(error))
+        except EOFError:
+            parser.error("no input to ask for the value: pass it in the command")
+        return
+
     for tool in ("parec", "claude"):
         if not shutil.which(tool):
             parser.error(f"program not found: {tool}")
+    try:
+        repo = Path(saved_setting("repo") if args.repo is None else check_repo(args.repo))
+        phrase = saved_setting("trigger") if args.trigger is None else check_trigger(args.trigger)
+    except ValueError as error:
+        parser.error(str(error))
+    except EOFError:
+        parser.error("nothing saved and no input to ask: pass the repository and --trigger")
 
     # Download before choosing the device, so a network failure does not look like a missing GPU.
     model_path = args.whisper if Path(args.whisper).is_dir() else download_model(args.whisper)
@@ -211,12 +305,12 @@ def main():
     threading.Thread(target=answer_worker, args=(questions, repo, args.model, notify),
                      daemon=True).start()
 
-    trigger = Trigger(args.name)
+    trigger = Trigger(phrase)
     history = deque(maxlen=4)
     chunks = file_audio(args.file) if args.file else system_audio(args.device)
-    print(f"Listening. Say '{args.name}' followed by the question. Ctrl+C to quit.", flush=True)
+    print(f"Listening. Say '{phrase}' followed by the question. Ctrl+C to quit.", flush=True)
     for audio, start, end in utterances(chunks, args.pause):
-        segments, _ = whisper.transcribe(audio, language=args.language, hotwords=args.name,
+        segments, _ = whisper.transcribe(audio, language=args.language, hotwords=phrase,
                                          condition_on_previous_text=False)
         text = " ".join(s.text.strip() for s in segments).strip()
         if not text:
