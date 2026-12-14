@@ -5,13 +5,17 @@ ARGS    ?=
 
 EARSHOT = uv run earshot.py $(if $(REPO),"$(REPO)") --whisper "$(WHISPER)" $(ARGS)
 
-.PHONY: run test transcribe repo trigger setup help
+.PHONY: run test eval transcribe repo trigger setup help
 
 run: ## Listen and answer (default)
 	$(EARSHOT)
 
 test: ## Run the tests
 	uv run python -m unittest -v
+
+eval: ## Stress test with synthetic voices and Claude Haiku (slow, spends usage)
+	uv run --with espeakng-loader python eval_earshot.py dialogues
+	uv run --with espeakng-loader python eval_earshot.py voices
 
 transcribe: ## Only transcribe and detect, without calling Claude
 	$(EARSHOT) --no-answer

@@ -39,7 +39,8 @@ preferably, an NVIDIA GPU. If `claude` is not logged in, earshot starts the logi
    after the trigger, with explanations in between. If nothing is asked, earshot stays silent. It
    can only read files in that repository.
 
-`make test` runs the tests of the trigger logic.
+`make test` runs the tests of the trigger logic. `make eval` stress tests it with odd conversations,
+judged by Claude Haiku, and with synthetic voices under several audio conditions.
 
 Script options: `uv run earshot.py --help`, passed through with `make ARGS="..."`.
 

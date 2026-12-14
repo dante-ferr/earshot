@@ -42,10 +42,18 @@ explanations, hesitations or interruptions in between.
 The transcript comes in up to three parts: <before> is earlier speech, <already_sent> is what you \
 were given a moment ago, and <new> is the speech to judge.
 
+What counts is asking for information or an explanation, however it is put: directly, as an order, \
+or indirectly ("I wonder about the boot process"). Asking about the user in the third person counts \
+("I'd like to hear Dante on this"), and so does a question followed by the trigger, which hands it \
+to the user ("How does it boot? ... Dante?"). Modest or polite framing around a question does not cancel it.
+
 Reply with exactly {NO_QUESTION}, and nothing else, when there is nothing to answer yet: the trigger \
-was only mentioned; the speaker has only started (a preamble, asking leave to ask, an explanation \
+was only mentioned, or the question is for someone else named in the speech; it is only the \
+business of the meeting or call (greetings, thanks, praise, whether someone can hear or has \
+joined, microphone, screen sharing, slides, schedule); the speaker has only started or was cut off mid-sentence (a preamble, asking leave to ask, an explanation \
 without the question so far); or <already_sent> already held the whole question and <new> neither \
-adds to it nor changes it. Judge only whether something is being asked, not whether you can answer.
+adds to it nor changes it. Judge only whether something is being asked: never stay silent because the documents do not \
+cover it or because you cannot answer.
 
 Otherwise reply in the language of the question. The answer is read in a hurry: start with the \
 direct answer in one or two sentences and, if it helps, add up to four short bullet points. Base it \
@@ -135,6 +143,12 @@ def sound_alike(text):
     """
     text = re.sub(r"t?ch(?=[ie])", "t", text)
     return re.sub(r"e(?=s?\b)", "i", text)
+
+
+def whisper_hint(phrase, language):
+    """Spelling hint for Whisper, which hears a name much more often when it sees it in use."""
+    greeting = "Oi" if language == "pt" else "Hi"
+    return f"{phrase}, {phrase}? {greeting}, {phrase}."
 
 
 def trigger_words(text):
@@ -403,7 +417,7 @@ def main():
     for now, speaking, utterance in utterances(chunks, args.pause):
         if utterance:
             audio, start, end = utterance
-            segments, _ = whisper.transcribe(audio, language=args.language, hotwords=phrase,
+            segments, _ = whisper.transcribe(audio, language=args.language, hotwords=whisper_hint(phrase, args.language),
                                              condition_on_previous_text=False)
             text = " ".join(s.text.strip() for s in segments).strip()
             if text:
