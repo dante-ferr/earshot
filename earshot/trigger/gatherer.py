@@ -10,7 +10,7 @@ SETTLE_TRIGGER_ONLY = 8.0  # only the trigger was said so far
 FOLLOW_UP_WINDOW = 25.0  # seconds in which later speech still counts after a passage is sent
 FOLLOW_UP_LIMIT = 60.0  # but no longer than this after the trigger
 MAX_PASSAGE = 60.0  # seconds after which a passage is sent even if nobody stops talking
-HISTORY = 8  # utterances before a passage that are sent as context
+HISTORY = 20  # utterances before a passage that are sent as context
 
 
 @dataclass

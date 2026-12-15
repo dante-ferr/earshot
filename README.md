@@ -35,7 +35,7 @@ preferably, an NVIDIA GPU. If `claude` is not logged in, earshot starts the logi
    it goes quiet: after 2.5 s if it ends in a question mark, after 5 s otherwise, after 8 s if only
    the trigger was said. Speech that starts within 25 s of it still counts, up to 60 s after the
    trigger, so a late question is not lost.
-5. `claude -p` receives the passage, the 8 utterances before it, the repository's `README.md` and
+5. `claude -p` receives the passage, the 20 utterances before it, the repository's `README.md` and
    `docs/**/*.md`, and decides whether something is being asked: the question may come before or
    after the trigger, with explanations in between. If nothing is asked, earshot stays silent. It
    can only read files in that repository.
