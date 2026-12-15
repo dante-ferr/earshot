@@ -69,16 +69,17 @@ def is_registered():
 
 def install():
     """Register this module as the opener of earshot:// links, for the current user."""
-    project = Path(__file__).resolve().parents[2]
     data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
     path = data / "applications" / DESKTOP_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
+    # Quoted only when needed: xdg-open's generic fallback takes the quotes as part of the name.
+    program, script = (f'"{p}"' if " " in str(p) else str(p)
+                       for p in (sys.executable, Path(__file__).resolve()))
     path.write_text(f"""[Desktop Entry]
 Type=Application
 Name=earshot link
 Comment=Has Claude respond to a line clicked in earshot
-Exec="{sys.executable}" -m earshot.output.links %u
-Path={project}
+Exec={program} {script} %u
 NoDisplay=true
 Terminal=false
 MimeType=x-scheme-handler/{SCHEME};
@@ -98,10 +99,11 @@ def open_link(url):
             connection.connect(str(socket_directory() / f"{pid}.sock"))
             connection.sendall(f"respond {line}\n".encode())
     except OSError:
+        # Said here, and not with a failing exit: on failure xdg-open tries a web browser next.
         message = "That earshot is no longer running."
+        print(message, file=sys.stderr)
         if shutil.which("notify-send"):
             subprocess.run(["notify-send", "--app-name=earshot", "earshot", message], check=False)
-        raise SystemExit(message) from None
 
 
 if __name__ == "__main__":
