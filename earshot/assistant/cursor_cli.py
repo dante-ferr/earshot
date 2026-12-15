@@ -13,19 +13,30 @@ import sys
 from earshot.assistant.base import Agent
 
 # Cursor model ids, used when `cursor-agent models` cannot be asked.
+# Fast variants stay in this list so the menu still has them if the CLI omits them.
 GROK_MODELS = [
-    ("grok-4.7-high", ""),
-    ("grok-4.7-xhigh", ""),
-    ("grok-4.7-medium", ""),
-    ("grok-4.7-low", ""),
+    ("grok-4.7-high", "Grok 4.7 High"),
+    ("grok-4.7-high-fast", "Grok 4.7 High Fast"),
+    ("grok-4.7-xhigh", "Grok 4.7 Extra High"),
+    ("grok-4.7-xhigh-fast", "Grok 4.7 Extra High Fast"),
+    ("grok-4.7-medium", "Grok 4.7 Medium"),
+    ("grok-4.7-medium-fast", "Grok 4.7 Medium Fast"),
+    ("grok-4.7-low", "Grok 4.7 Low"),
+    ("grok-4.7-low-fast", "Grok 4.7 Low Fast"),
 ]
 GEMINI_MODELS = [
-    ("gemini-4-neon-high", ""),
-    ("gemini-4-neon-xhigh", ""),
-    ("gemini-4-neon-medium", ""),
-    ("gemini-4-neon-low", ""),
+    ("gemini-4-neon-high", "Gemini 4 Neon High"),
+    ("gemini-4-neon-xhigh", "Gemini 4 Neon Extra High"),
+    ("gemini-4-neon-medium", "Gemini 4 Neon Medium"),
+    ("gemini-4-neon-low", "Gemini 4 Neon Low"),
+    ("gemini-3.5-flash", "Gemini 3.5 Flash"),
+    ("gemini-3.8-flash-low", "Gemini 3.8 Flash Low"),
+    ("gemini-4-hydrogen-low", "Gemini 4 Hydrogen Low"),
 ]
-COMPOSER_MODELS = [("composer-2.5", "")]
+COMPOSER_MODELS = [
+    ("composer-2.5", "Composer 2.5"),
+    ("composer-2.5-fast", "Composer 2.5 Fast"),
+]
 
 # The agent runs inside the repository it answers about, so this checkout has to be on its path.
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -37,6 +48,23 @@ _LAUNCH = (
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 _MARK = re.compile(r"\s+\((?:current|default)(?:, (?:current|default))?\)$")
+
+
+def in_family(model_id, family):
+    """True for `family-…` and `cursor-family-…` (Cursor also ships Grok under that prefix)."""
+    return model_id.startswith(f"{family}-") or model_id.startswith(f"cursor-{family}-")
+
+
+def merge_models(listed, fallback):
+    """The CLI's models, then any fallback id it did not mention."""
+    seen = set()
+    merged = []
+    for name, description in list(listed) + list(fallback):
+        if name in seen:
+            continue
+        seen.add(name)
+        merged.append((name, description))
+    return merged
 
 
 def parse_models(output):
@@ -94,14 +122,17 @@ class CursorAgent(Agent):
     def login_notice(self):
         return f"{self.name} answers through the Cursor subscription. Starting the login."
 
+    def offered(self):
+        return list(self.fallback)
+
     def models(self):
         try:
             result = subprocess.run([self.program, "models"], capture_output=True, text=True,
                                     timeout=30, check=False)
         except (OSError, subprocess.TimeoutExpired):
-            return self.fallback
-        own = [item for item in parse_models(result.stdout) if item[0].startswith(self.family)]
-        return own or self.fallback
+            return list(self.fallback)
+        own = [item for item in parse_models(result.stdout) if in_family(item[0], self.family)]
+        return merge_models(own, self.fallback)
 
     def command(self, system_prompt):
         return [

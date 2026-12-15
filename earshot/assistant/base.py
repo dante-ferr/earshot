@@ -28,9 +28,13 @@ class Agent(ABC):
     def __init__(self, model=None):
         self.model = model or self.default_model
 
+    def offered(self):
+        """Models to show before, or without, asking the program. (name, description)."""
+        return [(self.default_model, "")]
+
     def models(self):
         """The models to choose from, as (name, description). Empty if the agent cannot tell."""
-        return []
+        return self.offered()
 
     @abstractmethod
     def logged_in(self):

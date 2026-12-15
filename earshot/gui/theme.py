@@ -231,9 +231,15 @@ QPushButton#flat:hover {{ color: {c.text}; background: {c.hover}; }}
 QLineEdit, QComboBox {{ background: {c.panel}; border: 1px solid {c.border}; border-radius: 8px;
     padding: 6px 10px; selection-background-color: {c.accent}; }}
 QLineEdit:focus, QComboBox:focus {{ border-color: {c.accent}; }}
+QComboBox {{ combobox-popup: 0; }}
 QComboBox::drop-down {{ border: none; width: 22px; }}
-QComboBox QAbstractItemView {{ background: {c.panel}; border: 1px solid {c.border};
-    selection-background-color: {c.accent_soft}; selection-color: {c.text}; outline: none; }}
+QComboBox::down-arrow {{ image: none; width: 0; height: 0;
+    border-left: 4px solid transparent; border-right: 4px solid transparent;
+    border-top: 5px solid {c.muted}; }}
+QComboBox QAbstractItemView {{ background: {c.panel}; color: {c.text};
+    border: 1px solid {c.border}; outline: none; }}
+QComboBox QAbstractItemView::item {{ color: {c.text}; min-height: 28px; padding: 4px 10px; }}
+QComboBox QAbstractItemView::item:selected {{ background: {c.accent_soft}; color: {c.text}; }}
 QCheckBox {{ spacing: 8px; }}
 QCheckBox::indicator {{ width: 14px; height: 14px; border: 1px solid {c.faint};
     border-radius: 4px; background: {c.panel}; }}

@@ -8,8 +8,8 @@ from PySide6.QtCore import QSettings, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFont, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame,
-    QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton, QScrollArea,
-    QSizePolicy, QSplitter, QVBoxLayout, QWidget,
+    QHBoxLayout, QLabel, QLineEdit, QListView, QMainWindow, QMessageBox, QPushButton,
+    QScrollArea, QSizePolicy, QSplitter, QVBoxLayout, QWidget,
 )
 
 from earshot.assistant import AGENTS
@@ -309,6 +309,9 @@ class SettingsDialog(QDialog):
         form.addRow("Agent", self.agent)
 
         self.model = QComboBox()
+        # A styled combo otherwise sizes its popup from the closed field and shows one row.
+        self.model.setView(QListView())
+        self.model.setMaxVisibleItems(14)
         self._draft = dict(saved.get("models") or {})
         if not self._draft.get("claude") and saved.get("model"):
             self._draft["claude"] = saved["model"]
@@ -359,25 +362,23 @@ class SettingsDialog(QDialog):
             self._agent_key = key
             self._model_choice = self._draft.get(key) or ""
             self.model.clear()
+        agent = AGENTS[key]
         text = self.model.currentText() or self._model_choice
         self._models_request += 1
         request = self._models_request
         if key in _models_cache:
             self._apply_models(request, text, _models_cache[key])
             return
-        self.model.clear()
-        if text:
-            self.model.addItem(text)
-            self.model.setCurrentIndex(0)
+        # The saved model alone is not the menu. Show the known list, then the CLI's.
+        self._apply_models(request, text, agent().offered())
 
         def fetch():
-            agent = AGENTS[key]
             try:
-                models = agent().models() if hasattr(agent, "models") else []
-            except Exception:  # a listing that fails only loses the options
-                models = []
+                models = agent().models()
+            except Exception:  # a listing that fails keeps the models already shown
+                models = agent().offered()
             if not models:
-                models = [(agent.default_model, "")]
+                models = agent().offered()
             _models_cache[key] = models
             self._models_ready.emit(request, text, models)
 
@@ -386,20 +387,29 @@ class SettingsDialog(QDialog):
     def _apply_models(self, request, text, models):
         if request != self._models_request:
             return
+        agent = AGENTS[self.agent.currentData()]
         if not models:
-            models = [(AGENTS[self.agent.currentData()].default_model, "")]
+            models = agent().offered()
+        # A choice made while the CLI list was still loading beats the text from when it started.
+        current = self.model.currentText().strip()
+        if current:
+            text = current
+        reopen = self.model.view().isVisible()
         self.model.clear()
         names = {name for name, _ in models}
         for name, description in models:
             self.model.addItem(name)
-            self.model.setItemData(self.model.count() - 1, description, Qt.ItemDataRole.ToolTipRole)
+            if description:
+                self.model.setItemData(self.model.count() - 1, description, Qt.ItemDataRole.ToolTipRole)
         if text and text not in names:
             self.model.insertItem(0, text)
-        default = AGENTS[self.agent.currentData()].default_model
-        pick = text if text and self.model.findText(text) >= 0 else default
+        pick = text if text and self.model.findText(text) >= 0 else agent.default_model
         index = self.model.findText(pick)
         self.model.setCurrentIndex(index if index >= 0 else 0)
         self._model_choice = self.model.currentText()
+        if reopen:
+            self.model.hidePopup()
+            self.model.showPopup()
 
     def done(self, result):
         self._models_request += 1  # ignore listings that finish after the dialog closes

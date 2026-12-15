@@ -39,6 +39,9 @@ class Claude(Agent):
         status = ["claude", "auth", "status"]
         return subprocess.run(status, capture_output=True, check=False).returncode == 0
 
+    def offered(self):
+        return list(ALIASES)
+
     def models(self):
         command = [
             "claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json",

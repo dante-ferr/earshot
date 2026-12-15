@@ -8,7 +8,9 @@ import tempfile
 import unittest
 from unittest import mock
 
-from earshot.assistant.cursor_cli import Composer, Gemini, Grok, invoke, parse_models, reply_text
+from earshot.assistant.cursor_cli import (
+    Composer, Gemini, Grok, in_family, invoke, merge_models, parse_models, reply_text,
+)
 from earshot.cli import run_login
 
 
@@ -24,13 +26,33 @@ class ParseModelsTest(unittest.TestCase):
         ])
 
     def test_keeps_only_the_family_when_asked(self):
-        listed = [("grok-4.7-high", "Grok"), ("gemini-4-neon-high", "Gemini"), ("composer-2.5", "")]
-        self.assertEqual([item for item in listed if item[0].startswith(Grok.family)],
-                         [("grok-4.7-high", "Grok")])
-        self.assertEqual([item for item in listed if item[0].startswith(Gemini.family)],
+        listed = [
+            ("grok-4.7-high", "Grok"),
+            ("cursor-grok-4.5-high", "Grok 4.5"),
+            ("gemini-4-neon-high", "Gemini"),
+            ("composer-2.5", "Composer 2.5"),
+            ("composer-2.5-fast", "Composer 2.5 Fast"),
+        ]
+        self.assertEqual([item for item in listed if in_family(item[0], Grok.family)], [
+            ("grok-4.7-high", "Grok"),
+            ("cursor-grok-4.5-high", "Grok 4.5"),
+        ])
+        self.assertEqual([item for item in listed if in_family(item[0], Gemini.family)],
                          [("gemini-4-neon-high", "Gemini")])
-        self.assertEqual([item for item in listed if item[0].startswith(Composer.family)],
-                         [("composer-2.5", "")])
+        self.assertEqual([item for item in listed if in_family(item[0], Composer.family)], [
+            ("composer-2.5", "Composer 2.5"),
+            ("composer-2.5-fast", "Composer 2.5 Fast"),
+        ])
+
+    def test_fast_composer_stays_when_the_cli_omits_it(self):
+        listed = merge_models([("composer-2.5", "Composer 2.5")], Composer.fallback)
+        self.assertEqual([name for name, _ in listed], ["composer-2.5", "composer-2.5-fast"])
+
+    def test_offered_composer_models_include_fast(self):
+        names = [name for name, _ in Composer().offered()]
+        self.assertGreater(len(names), 1)
+        self.assertIn("composer-2.5-fast", names)
+        self.assertIn("composer-2.5", names)
 
 
 class ReplyTest(unittest.TestCase):
