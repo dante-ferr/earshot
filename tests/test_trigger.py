@@ -103,6 +103,15 @@ class PassageGathererTest(unittest.TestCase):
     def test_no_trigger(self):
         self.assertEqual(converse([(0, QUESTION), (2, "Diante disso, seguimos.")]), [])
 
+    def test_repeated_name_is_the_spelling_hint(self):
+        phrase = TriggerPhrase("Dante")
+        for line in ("Dante, dante", "Dante, Dante?", "Dante, Dante? Dante.", "DANTE. Dante."):
+            with self.subTest(line=line):
+                self.assertTrue(phrase.hint_echo(line))
+        self.assertFalse(phrase.hint_echo("Dante."))
+        self.assertFalse(phrase.hint_echo("Dante, como funciona o boot?"))
+        self.assertFalse(phrase.hint_echo("Dante, e aí, Dante?"))
+
     def test_similar_words_do_not_trigger(self):
         for word in ("diante", "antes", "tanto", "durante", "dança", "gente", "banco", "bando"):
             with self.subTest(word=word):

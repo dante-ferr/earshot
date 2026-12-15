@@ -56,8 +56,23 @@ class TriggerPhrase:
         """Whether the text says nothing besides the trigger."""
         return not self._pattern.sub(" ", self._normalize(text)).strip(" " + PUNCTUATION)
 
+    def hint_echo(self, text):
+        """Whether Whisper wrote the spelling hint back, instead of something that was said.
+
+        The hint repeats the trigger. One mention is someone calling it. The same words
+        again, with nothing else, are the hint.
+        """
+        normalized = self._normalize(text)
+        if len(self._pattern.findall(normalized)) < 2:
+            return False
+        return not self._pattern.sub(" ", normalized).strip(" " + PUNCTUATION)
+
     def hint(self):
-        """Spelling hint for Whisper, which hears a name much more often when it sees it in use."""
+        """Spelling hint for Whisper, which hears a name much more often when it sees it in use.
+
+        It repeats the trigger so a line that is only that repetition can be told apart
+        from someone saying the name once. See hint_echo.
+        """
         return f"{self.text}, {self.text}? {self.text}."
 
     def _normalize(self, text):

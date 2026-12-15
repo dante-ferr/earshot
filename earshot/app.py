@@ -56,6 +56,10 @@ class Earshot:
 
     def _take(self, utterance):
         if text := self.transcriber.transcribe(utterance.audio):
+            # The spelling hint is the trigger repeated. Whisper sometimes writes that
+            # back when nobody said it ("Dante, dante"). Leave a single mention alone.
+            if self.gatherer.trigger.hint_echo(text):
+                return
             with self._lock:
                 line = len(self._lines)
                 self._lines.append(text)
