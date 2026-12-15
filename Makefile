@@ -1,14 +1,19 @@
 REPO    ?=
 TRIGGER ?=
 WHISPER ?= large-v3
+MODEL   ?=
+AGENT   ?=
 ARGS    ?=
 
-EARSHOT = uv run python -m earshot $(if $(REPO),"$(REPO)") --whisper "$(WHISPER)" $(ARGS)
+EARSHOT = uv run python -m earshot $(if $(REPO),"$(REPO)") --whisper "$(WHISPER)" $(if $(AGENT),--agent "$(AGENT)") $(if $(MODEL),--model "$(MODEL)") $(ARGS)
 
-.PHONY: run test eval transcribe repo trigger setup help
+.PHONY: run gui test eval transcribe repo trigger model links setup help
 
 run: ## Listen and answer (default)
 	$(EARSHOT)
+
+gui: ## Open the window (runs the command line underneath)
+	uv run --extra gui python -m earshot.gui $(ARGS)
 
 test: ## Run the tests
 	uv run python -m unittest discover -v -t . -s tests
@@ -26,10 +31,17 @@ repo: ## Change the saved repository (asks, or takes REPO=path)
 trigger: ## Change the saved trigger (asks, or takes TRIGGER="text")
 	uv run python -m earshot --set-trigger "$(TRIGGER)"
 
-setup: ## Install the libraries and download the speech models
-	uv sync
+model: ## Change the saved model (pick from a list, or MODEL=name)
+	uv run python -m earshot --set-model "$(MODEL)" $(if $(AGENT),--agent "$(AGENT)")
+
+links: ## Make clicking a line in the terminal ask the agent (earshot:// links)
+	uv run python -m earshot.output.links --install
+
+setup: ## Install the libraries, the speech model and the terminal links
+	uv sync --extra gui
+	uv run python -m earshot.output.links --install
 	uv run python -c 'from faster_whisper.utils import download_model; download_model("$(WHISPER)")'
 
 help: ## List the targets
 	@grep -E '^[a-z]+:.*##' $(MAKEFILE_LIST) | sed 's/:.*## /\t/'
-	@echo 'Variables: REPO=path TRIGGER="text" WHISPER=$(WHISPER) ARGS="--trigger Ana"'
+	@echo 'Variables: REPO=path TRIGGER="text" WHISPER=$(WHISPER) AGENT=claude MODEL=sonnet ARGS="--trigger Ana"'

@@ -1,9 +1,13 @@
 """Command line: read the options and saved settings, then assemble and run the app."""
 
 import argparse
+import json
 import shutil
+import sys
+import threading
 
-from earshot.assistant.claude import Claude
+from earshot.assistant import AGENTS
+from earshot.output.reporter import JsonReporter, TerminalReporter
 from earshot.settings import SETTINGS, SettingsStore
 
 
@@ -17,24 +21,61 @@ def build_parser():
                         help="save another repository and exit (asks if PATH is omitted)")
     parser.add_argument("--set-trigger", nargs="?", const="", metavar="TEXT",
                         help="save another trigger and exit (asks if TEXT is omitted)")
+    parser.add_argument("--set-model", nargs="?", const="", metavar="NAME",
+                        help="save another model and exit (asks if NAME is omitted)")
     parser.add_argument("--language", default="pt", help="spoken language")
     parser.add_argument("--whisper", default="large-v3",
                         help="transcription model (large-v3-turbo is lighter)")
-    parser.add_argument("--model", default="sonnet", help="Claude model")
+    parser.add_argument("--agent", choices=AGENTS, default="claude", help="agent that answers")
+    parser.add_argument("--model", help="model of the agent, for this run only (default: the saved one, else " + ", ".join(
+        f"{agent.default_model} for {key}" for key, agent in AGENTS.items()) + ")")
     parser.add_argument("--device", default="@DEFAULT_MONITOR@", help="parec audio source")
     parser.add_argument("--file", help="read an audio file instead of the system audio")
     parser.add_argument("--pause", type=float, default=1.5,
                         help="seconds of silence that end an utterance")
     parser.add_argument("--no-answer", action="store_true", help="only transcribe and detect")
+    parser.add_argument("--json", action="store_true",
+                        help="for programs such as the GUI: print events as JSON lines and read "
+                        'commands such as {"respond": LINE} from the input; never asks anything')
+    parser.add_argument("--show-settings", action="store_true",
+                        help="print the saved settings as JSON and exit")
     return parser
 
 
-def change_settings(store, changes):
+def change_settings(store, changes, agent):
     for key, value in changes.items():
         if value:
             store.save(key, value)
         else:
-            store.ask(key)
+            store.ask(key, agent.models() if key == "model" else ())
+
+
+def read_commands(stream, app, as_json):
+    """Have the agent respond to the lines the user picks: their numbers, one per line."""
+    for raw in stream:
+        try:
+            line = json.loads(raw)["respond"] if as_json else raw.strip()
+            line = int(line)
+        except (ValueError, TypeError, KeyError):
+            if raw.strip():
+                app.reporter.error(f"not a command: {raw.strip()}")
+            continue
+        app.respond_to(line)
+
+
+def make_reporter(args, on_click):
+    """Return the reporter and, in the terminal, the server of clickable lines (or None)."""
+    if args.json:
+        reporter = JsonReporter(sys.stdout)
+        sys.stdout = sys.stderr  # keep the output for events only, whatever else prints
+        return reporter, None
+    links = None
+    if sys.stdout.isatty() and not args.no_answer:
+        from earshot.output import links as link_module
+
+        if link_module.is_registered():
+            links = link_module.LinkServer(on_click)
+    return TerminalReporter(links), links
 
 
 def main():
@@ -42,35 +83,59 @@ def main():
     args = parser.parse_args()
     store = SettingsStore()
 
-    changes = {"repo": args.set_repo, "trigger": args.set_trigger}
+    if args.show_settings:
+        print(json.dumps({key: store.saved(key) for key in SETTINGS}))
+        return
+
+    changes = {"repo": args.set_repo, "trigger": args.set_trigger, "model": args.set_model}
     changes = {key: value for key, value in changes.items() if value is not None}
     if changes:
         try:
-            change_settings(store, changes)
+            change_settings(store, changes, AGENTS[args.agent]())
         except ValueError as error:
             parser.error(str(error))
         except EOFError:
             parser.error("no input to ask for the value: pass it in the command")
         return
 
-    for tool in ("parec", "claude"):
+    try:
+        model = (store.saved("model") if args.model is None
+                 else SETTINGS["model"].check(args.model))
+    except ValueError as error:
+        parser.error(str(error))
+    agent = AGENTS[args.agent](model)
+    for tool in ("parec", agent.program):
         if not shutil.which(tool):
             parser.error(f"program not found: {tool}")
+    # The JSON input carries commands, so it cannot answer questions.
+    get = store.saved if args.json else store.get
     try:
-        repo = store.get("repo") if args.repo is None else SETTINGS["repo"].check(args.repo)
-        phrase = (store.get("trigger") if args.trigger is None
-                  else SETTINGS["trigger"].check(args.trigger))
+        repo = get("repo") if args.repo is None else SETTINGS["repo"].check(args.repo)
+        phrase = get("trigger") if args.trigger is None else SETTINGS["trigger"].check(args.trigger)
     except ValueError as error:
         parser.error(str(error))
     except EOFError:
+        repo = phrase = None
+    if not (repo and phrase):
         parser.error("nothing saved and no input to ask: pass the repository and --trigger")
 
-    claude = Claude(args.model)
     # Now, rather than failing on the first question.
-    if not args.no_answer and not claude.ensure_login():
-        parser.error("Claude is not logged in: run 'claude auth login'")
+    if not args.no_answer:
+        if not (agent.logged_in() if args.json else agent.ensure_login()):
+            parser.error(f"{agent.name} is not logged in: run '{agent.login_command}'")
 
-    # Imported here: loading Whisper's libraries is slow and the commands above do not need them.
-    from earshot.app import Earshot
+    app = None
+    reporter, links = make_reporter(args, lambda line: app.respond_to(line))
+    try:
+        reporter.loading(args.whisper)
+        # Imported here: loading Whisper's libraries is slow and the commands above do not need them.
+        from earshot.app import Earshot
 
-    Earshot.from_options(args, repo, phrase, claude).run()
+        app = Earshot.from_options(args, repo, phrase, agent, reporter)
+        if args.json or sys.stdin.isatty():
+            threading.Thread(target=read_commands, args=(sys.stdin, app, args.json),
+                             daemon=True).start()
+        app.run()
+    finally:
+        if links:
+            links.close()

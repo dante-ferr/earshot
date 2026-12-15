@@ -7,17 +7,47 @@ the terminal and shown as a notification.
 ```
 make setup                        # once: libraries and Whisper model
 make                              # listen and answer
+make gui                          # the same, in a window
 make REPO=~/other/project         # about another repository, this run only
+make MODEL=opus                   # answer with another model, this run only
 make repo                         # change the saved repository
 make trigger                      # change the saved trigger
+make model                        # pick the saved model from a list (default: sonnet)
 make transcribe                   # only transcribe, without calling Claude
 ```
 
 `make help` lists the targets and variables.
 
+## Asking about any line
+
+Each line heard is numbered. Click one, or type its number and press Enter, and Claude responds to
+it even if nobody said the trigger: it answers it if it asks something, or else explains, adds to or
+corrects it from the repository. The 20 lines before it go along as context.
+
+Clicking works in terminals with OSC 8 hyperlinks (kitty, foot, WezTerm, Ghostty, GNOME Terminal,
+Konsole, Alacritty…; some need Ctrl+click). Each line links to `earshot://respond/<pid>/<line>`,
+which the desktop opens with `python -m earshot.output.links`; it hands the line to the running
+earshot over a socket in `$XDG_RUNTIME_DIR/earshot/`. `make setup` (or `make links`) registers that
+handler. Without it, lines are not links and typing the number still works.
+
+## The window
+
+`make gui` opens a window that runs the same command line (`earshot --json`) and shows the
+transcript beside the answers. Click a line to ask about it. Settings holds the repository, trigger
+and model, which it saves through the CLI, so both share them, plus the agent, spoken language,
+speech model and transcribe-only mode for the window. It uses the desktop's font (from qt6ct/qt5ct,
+KDE or GTK settings) and follows its light or dark preference; `make gui ARGS="--font 'Inter 11'"`
+or `ARGS=--theme=light` override them.
+
+`earshot --json` prints one JSON event per line (`loading`, `listening`, `heard` with the line
+number, `sending` or `responding` with a request number, then `answer`, `no_question` or `failed`
+for that request, and `error`) and reads commands such as `{"respond": 12}` from its input.
+
 The first run asks for the repository and the trigger (there are no defaults) and saves them in
 `~/.config/earshot/` (under `$XDG_CONFIG_HOME` if set). `make repo` and `make trigger` ask for a new
 value; `make repo REPO=~/other/project` and `make trigger TRIGGER="ok computer"` set it directly.
+The model is saved there too; until then it is `sonnet`. `make model` lists the models Claude Code offers
+to pick from, and `make model MODEL=opus` sets one directly.
 `make ARGS='--trigger "ok computer"'` uses another trigger for a single run. Case, accents and
 punctuation between words are ignored in the trigger,
 and, in Portuguese, so are spellings that sound alike ("Danchi" for "Dante").
@@ -55,11 +85,21 @@ earshot/
   audio/          AudioSource (SystemAudio, FileAudio) and Segmenter
   speech/         Transcriber (faster-whisper)
   trigger/        TriggerPhrase and PassageGatherer
-  assistant/      Claude, Repository and the instructions
-  output/         Reporter: terminal and notifications
-tests/            trigger logic, no audio or Claude
+  assistant/      Agent (Claude), Repository and the instructions
+  output/         Reporters (terminal and notifications, or JSON) and the clickable links
+  gui/            the window (PySide6), a front end to `earshot --json`
+tests/            trigger logic, agents and responding to lines, no audio or Claude
 evals/            stress tests with the real Claude and Whisper
 ```
+
+## Adding an agent
+
+Claude Code is the only agent so far. To add another, subclass `Agent` in
+`earshot/assistant/base.py`, as `claude.py` does, implement its abstract methods and list it in
+`AGENTS` in `earshot/assistant/__init__.py`. Then run it with `make AGENT=name`.
+
+The transcript is untrusted, so the agent's command must only allow reading files inside the
+repository: no writing, running programs, network or MCP servers. `make eval` still runs Claude only.
 
 ## Privacy
 

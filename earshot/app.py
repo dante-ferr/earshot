@@ -1,32 +1,35 @@
 """The application: audio goes in, utterances are gathered into passages, answers come out."""
 
+import itertools
 import threading
 
-from earshot.assistant.claude import ClaudeError
+from earshot.assistant.base import AgentError
 from earshot.assistant.repository import Repository
 from earshot.audio.segmenter import Segmenter
 from earshot.audio.sources import FileAudio, SystemAudio
-from earshot.output.reporter import Reporter
 from earshot.speech.transcriber import Transcriber
-from earshot.trigger.gatherer import PassageGatherer
+from earshot.trigger.gatherer import HISTORY, Passage, PassageGatherer
 from earshot.trigger.phrase import TriggerPhrase
 
 
 class Earshot:
-    def __init__(self, source, segmenter, transcriber, gatherer, claude, repository, reporter,
+    def __init__(self, source, segmenter, transcriber, gatherer, agent, repository, reporter,
                  answering=True):
         self.source = source
         self.segmenter = segmenter
         self.transcriber = transcriber
         self.gatherer = gatherer
-        self.claude = claude
+        self.agent = agent
         self.repository = repository
         self.reporter = reporter
         self.answering = answering
         self._calls = []
+        self._lines = []  # everything heard; a line's number is its index
+        self._lock = threading.Lock()
+        self._requests = itertools.count(1)
 
     @classmethod
-    def from_options(cls, options, repo, phrase, claude):
+    def from_options(cls, options, repo, phrase, agent, reporter):
         trigger = TriggerPhrase(phrase, options.language)
         source = FileAudio(options.file) if options.file else SystemAudio(options.device)
         return cls(
@@ -34,15 +37,15 @@ class Earshot:
             segmenter=Segmenter(options.pause),
             transcriber=Transcriber(options.whisper, options.language, trigger.hint()),
             gatherer=PassageGatherer(trigger),
-            claude=claude,
+            agent=agent,
             repository=Repository(repo),
-            reporter=Reporter(),
+            reporter=reporter,
             answering=not options.no_answer,
         )
 
     def run(self):
         """Listen until the audio ends, then wait for the pending answers."""
-        self.reporter.listening(self.gatherer.trigger.text)
+        self.reporter.listening(self.gatherer.trigger.text, self.answering)
         for tick in self.segmenter.segment(self.source.chunks()):
             if tick.utterance:
                 self._take(tick.utterance)
@@ -53,26 +56,47 @@ class Earshot:
 
     def _take(self, utterance):
         if text := self.transcriber.transcribe(utterance.audio):
-            self.reporter.heard(text)
+            with self._lock:
+                line = len(self._lines)
+                self._lines.append(text)
+            self.reporter.heard(line, text)
             self.gatherer.feed(text, utterance.start, utterance.end)
+
+    def respond_to(self, line):
+        """Have the agent respond to a heard line, picked by the user. Safe from any thread."""
+        if not self.answering:
+            self.reporter.error("answers are off (--no-answer)")
+            return
+        with self._lock:
+            if not 0 <= line < len(self._lines):
+                self.reporter.error(f"there is no line {line}")
+                return
+            passage = Passage(self._lines[max(0, line - HISTORY) : line], [], [self._lines[line]])
+        request = next(self._requests)
+        self.reporter.responding(request, line, self._lines[line])
+        self._call(request, passage, respond=True)
 
     def _send(self, passage):
         if not passage:
             return
-        self.reporter.sending(passage)
-        if not self.answering:
-            return
-        # One thread per passage, so a slow answer does not hold back the next one.
-        call = threading.Thread(target=self._answer, args=(passage,), daemon=True)
+        request = next(self._requests)
+        self.reporter.sending(request, passage)
+        if self.answering:
+            self._call(request, passage)
+
+    def _call(self, request, passage, respond=False):
+        # One thread per call, so a slow answer does not hold back the next one.
+        call = threading.Thread(target=self._answer, args=(request, passage, respond), daemon=True)
         call.start()
         self._calls.append(call)
 
-    def _answer(self, passage):
+    def _answer(self, request, passage, respond):
         try:
-            reply = self.claude.ask(passage, self.gatherer.trigger.text, self.repository)
-        except ClaudeError as error:
-            reply = f"({error})"
+            reply = self.agent.ask(passage, self.gatherer.trigger.text, self.repository, respond)
+        except AgentError as error:
+            self.reporter.failed(request, passage, str(error))
+            return
         if reply is None:
-            self.reporter.no_question(passage)
+            self.reporter.no_question(request, passage)
         else:
-            self.reporter.answer(passage, reply)
+            self.reporter.answer(request, passage, reply)

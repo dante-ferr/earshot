@@ -10,3 +10,8 @@ dependencies = [
     "nvidia-cublas-cu12",
     "nvidia-cudnn-cu12==9.*",
 ]
+
+[project.optional-dependencies]
+gui = [
+    "pyside6-essentials>=6.7",
+]

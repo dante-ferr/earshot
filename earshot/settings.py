@@ -24,6 +24,14 @@ def check_repo(text):
     return str(path)
 
 
+def check_model(text):
+    """Return the model's name or alias, or raise ValueError."""
+    name = text.strip()
+    if len(name.split()) != 1 or name.startswith("-"):
+        raise ValueError("the model is one word, such as opus")
+    return name
+
+
 @dataclass(frozen=True)
 class Setting:
     check: Callable[[str], str]  # returns the value to use, or raises ValueError
@@ -34,6 +42,7 @@ SETTINGS = {
     "repo": Setting(check_repo, "Repository to answer about (path)"),
     "trigger": Setting(check_trigger,
                        "Trigger (word or phrase that marks a question, such as your name)"),
+    "model": Setting(check_model, "Model of the agent (such as sonnet or opus)"),
 }
 
 
@@ -53,20 +62,40 @@ class SettingsStore:
         print(f"Saved {key} '{value}' in {path}")
         return value
 
-    def ask(self, key):
-        """Ask until the answer is valid, save it and return it."""
+    def ask(self, key, options=()):
+        """Ask until the answer is valid, save it and return it.
+
+        With options, as (value, description), they are listed and can be picked by number.
+        """
+        question = SETTINGS[key].question
+        if options:
+            current = self.saved(key)
+            width = max(len(value) for value, _ in options)
+            for number, (value, description) in enumerate(options, 1):
+                mark = " (saved)" if value == current else ""
+                print(f"{number:>3}. {value:<{width}}  {description}{mark}".rstrip())
+            question = f"{key.capitalize()} (number or name)"
         while True:
             try:
-                return self.save(key, input(f"{SETTINGS[key].question}: "))
+                answer = input(f"{question}: ").strip()
+                if options and answer.isdigit():
+                    if not 1 <= int(answer) <= len(options):
+                        raise ValueError(f"pick a number from 1 to {len(options)}")
+                    answer = options[int(answer) - 1][0]
+                return self.save(key, answer)
             except ValueError as error:
                 print(error)
 
-    def get(self, key):
-        """Return what an earlier run saved, asking if there is nothing valid."""
+    def saved(self, key):
+        """Return what an earlier run saved, or None if there is nothing valid."""
         path = self.directory / key
         if path.is_file():
             try:
                 return SETTINGS[key].check(path.read_text())
             except ValueError as error:
                 print(f"warning: saved {key}: {error}", file=sys.stderr)
-        return self.ask(key)
+        return None
+
+    def get(self, key):
+        """Return what an earlier run saved, asking if there is nothing valid."""
+        return self.saved(key) or self.ask(key)

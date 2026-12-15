@@ -1,47 +1,68 @@
 """Claude Code, run headless and read-only."""
 
+import json
 import subprocess
 
-from earshot.assistant.prompt import NO_QUESTION, SYSTEM_PROMPT
+from earshot.assistant.base import Agent
 
-TIMEOUT = 180  # seconds
+# Offered when Claude Code cannot be asked for its models.
+ALIASES = [("sonnet", ""), ("opus", ""), ("haiku", "")]
+
+# What the Agent SDK sends first; the reply lists the models, without calling any of them.
+INITIALIZE = {"type": "control_request", "request_id": "models",
+              "request": {"subtype": "initialize"}}
 
 
-class ClaudeError(Exception):
-    pass
+def parse_models(output):
+    """Return the main models in Claude Code's reply to INITIALIZE, or [] if there are none."""
+    for line in output.splitlines():
+        try:
+            message = json.loads(line)
+            if message["type"] != "control_response":
+                continue
+            return [(model["value"], f"{model['displayName']}: {model['description']}")
+                    for model in message["response"]["response"]["models"]
+                    # "default" is whatever Claude Code would pick; "overflow" are older ones.
+                    if model["value"] != "default" and not model.get("overflow")]
+        except (ValueError, KeyError, TypeError):
+            continue
+    return []
 
 
-class Claude:
-    def __init__(self, model):
-        self.model = model
+class Claude(Agent):
+    name = "Claude"
+    program = "claude"
+    default_model = "sonnet"
+    login_command = "claude auth login"
+
+    def logged_in(self):
+        status = ["claude", "auth", "status"]
+        return subprocess.run(status, capture_output=True, check=False).returncode == 0
 
     def ensure_login(self):
-        """Open the login if there is none. Return whether it is logged in afterwards."""
-        status = ["claude", "auth", "status"]
-        if subprocess.run(status, capture_output=True, check=False).returncode == 0:
+        if self.logged_in():
             return True
         print("Claude is not logged in. Starting the login.", flush=True)
         subprocess.run(["claude", "auth", "login"], check=False)
-        return subprocess.run(status, capture_output=True, check=False).returncode == 0
+        return self.logged_in()
 
-    def ask(self, passage, trigger, repository):
-        """Return the answer, or None if the passage holds no question."""
-        parts = [repository.documents(), f"Trigger: {trigger}"]
-        for name in ("before", "already_sent", "new"):
-            if lines := getattr(passage, name):
-                parts.append(f"<{name}>\n" + "\n".join(lines) + f"\n</{name}>")
+    def models(self):
         command = [
-            "claude", "-p", "--model", self.model, "--system-prompt", SYSTEM_PROMPT,
-            # Read-only, inside the repository only: what is overheard is untrusted.
-            "--restricted", "--tools", "Read,Grep,Glob", "--strict-mcp-config",
+            "claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json",
+            "--verbose", "--restricted", "--tools", "", "--strict-mcp-config",
             "--no-session-persistence",
         ]
         try:
-            result = subprocess.run(command, input="\n\n".join(parts), cwd=repository.path,
-                                    capture_output=True, text=True, timeout=TIMEOUT, check=False)
-        except subprocess.TimeoutExpired:
-            raise ClaudeError(f"Claude did not answer within {TIMEOUT} s") from None
-        if result.returncode != 0:
-            raise ClaudeError(f"claude error: {(result.stderr or result.stdout).strip()}")
-        reply = result.stdout.strip()
-        return None if reply.startswith(NO_QUESTION) else reply
+            result = subprocess.run(command, input=json.dumps(INITIALIZE) + "\n",
+                                    capture_output=True, text=True, timeout=30, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            return ALIASES
+        return parse_models(result.stdout) or ALIASES
+
+    def command(self, system_prompt):
+        return [
+            "claude", "-p", "--model", self.model, "--system-prompt", system_prompt,
+            # Read-only, inside the repository only.
+            "--restricted", "--tools", "Read,Grep,Glob", "--strict-mcp-config",
+            "--no-session-persistence",
+        ]
