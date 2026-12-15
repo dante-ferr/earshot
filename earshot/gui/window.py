@@ -452,6 +452,7 @@ class MainWindow(QMainWindow):
         self.saved = {}
         self.can_respond = False
         self._login_url = None
+        self._restart_pending = False
 
         self.setWindowTitle("Earshot")
         self.resize(1180, 760)
@@ -614,18 +615,51 @@ class MainWindow(QMainWindow):
 
     # Actions
 
+    def _session_settings(self):
+        """Settings the running listener was started with."""
+        agent = self.prefs.value("agent", "claude")
+        models = self.saved.get("models") or {}
+        model = models.get(agent) or ""
+        if agent == "claude" and not model:
+            model = self.saved.get("model") or ""
+        return {
+            "repo": self.saved.get("repo"),
+            "trigger": self.saved.get("trigger"),
+            "agent": agent,
+            "model": model,
+            "language": self.prefs.value("language", "pt"),
+            "whisper": self.prefs.value("whisper", "large-v3"),
+            "transcribe_only": bool(self.prefs.value("transcribe_only", False, type=bool)),
+        }
+
     def _open_settings(self):
+        before = self._session_settings()
         dialog = SettingsDialog(self, self.saved, self.prefs)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self._refresh_settings()
             self._update_texts()
             if self.listener.running:
-                self._show_error("Restart listening for the new settings to apply.")
+                after = self._session_settings()
+                model_changed = (before["agent"], before["model"], before["whisper"]) != (
+                    after["agent"], after["model"], after["whisper"])
+                if model_changed:
+                    self._restart_listening()
+                elif before != after:
+                    self._show_error("Restart listening for the new settings to apply.")
             return True
         return False
 
+    def _restart_listening(self):
+        """Stop the current listener and start again once it has exited."""
+        self._restart_pending = True
+        self.banner.hide()
+        self.listener.stop()
+        self.start.setEnabled(False)
+        self._set_status("Restarting…", self.colors.busy)
+
     def _toggle(self):
         if self.listener.running:
+            self._restart_pending = False
             self.listener.stop()
             self.start.setEnabled(False)
             self._set_status("Stopping…", self.colors.busy)
@@ -635,7 +669,9 @@ class MainWindow(QMainWindow):
     def _start(self):
         if not (self.saved.get("repo") and self.saved.get("trigger")):
             if not self._open_settings() or not (self.saved.get("repo") and self.saved.get("trigger")):
+                self.start.setEnabled(True)
                 return
+        self.start.setEnabled(True)
         args = ["--agent", self.prefs.value("agent", "claude"),
                 "--language", self.prefs.value("language", "pt"),
                 "--whisper", self.prefs.value("whisper", "large-v3")]
@@ -693,15 +729,20 @@ class MainWindow(QMainWindow):
         self._hide_login()
         self.can_respond = False
         self.transcript.set_clickable(False)
+        for card in self.cards.values():
+            if card._timer.isActive():
+                card.show_failure("Stopped before the answer came.")
+        self.cards.clear()
+        restart = self._restart_pending and not code
+        self._restart_pending = False
+        if restart:
+            self._start()
+            return
         self._update_texts()
         self.start.setEnabled(True)
         self.start.setText("Start listening")
         self.start.setProperty("running", False)
         repolish(self.start)
-        for card in self.cards.values():
-            if card._timer.isActive():
-                card.show_failure("Stopped before the answer came.")
-        self.cards.clear()
         if code:
             self._set_status("Stopped with an error", self.colors.danger)
             self._show_error(message or f"earshot stopped (exit code {code}).")
@@ -709,6 +750,7 @@ class MainWindow(QMainWindow):
             self._set_status("Stopped", self.colors.faint)
 
     def closeEvent(self, event):
+        self._restart_pending = False
         self.listener.stop()
         self.listener.wait(4000)
         super().closeEvent(event)
