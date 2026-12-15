@@ -29,7 +29,8 @@ preferably, an NVIDIA GPU. If `claude` is not logged in, earshot starts the logi
 
 1. `parec` captures the sound output (not the microphone).
 2. Voice activity detection splits it into utterances; 1.5 s of silence ends one (`--pause`).
-3. `faster-whisper` transcribes locally. The spoken language defaults to Portuguese (`--language`).
+3. `faster-whisper` transcribes locally with `large-v3`, which hears names far better than the
+   lighter `large-v3-turbo` (`make WHISPER=large-v3-turbo`, for less GPU memory or CPU use). The spoken language defaults to Portuguese (`--language`).
 4. From the utterance with the trigger on, the speech is gathered into a passage, which is sent once
    it goes quiet: after 2.5 s if it ends in a question mark, after 5 s otherwise, after 8 s if only
    the trigger was said. Speech that starts within 25 s of it still counts, up to 60 s after the
@@ -42,7 +43,23 @@ preferably, an NVIDIA GPU. If `claude` is not logged in, earshot starts the logi
 `make test` runs the tests of the trigger logic. `make eval` stress tests it with odd conversations,
 judged by Claude Haiku, and with synthetic voices under several audio conditions.
 
-Script options: `uv run earshot.py --help`, passed through with `make ARGS="..."`.
+All options: `uv run python -m earshot --help`, passed through with `make ARGS="..."`.
+
+## Code layout
+
+```
+earshot/
+  cli.py          options and saved settings; builds the app
+  app.py          Earshot: connects the parts below
+  settings.py     SettingsStore
+  audio/          AudioSource (SystemAudio, FileAudio) and Segmenter
+  speech/         Transcriber (faster-whisper)
+  trigger/        TriggerPhrase and PassageGatherer
+  assistant/      Claude, Repository and the instructions
+  output/         Reporter: terminal and notifications
+tests/            trigger logic, no audio or Claude
+evals/            stress tests with the real Claude and Whisper
+```
 
 ## Privacy
 

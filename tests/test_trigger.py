@@ -5,27 +5,28 @@ The spoken lines are in Portuguese, the default language of earshot.
 
 import unittest
 
-from earshot import Trigger
+from earshot.trigger.gatherer import PassageGatherer
+from earshot.trigger.phrase import TriggerPhrase
 
 QUESTION = "Como funciona o boot?"
 
 
 def converse(lines, phrase="Dante", speech=3.0):
     """Replay [(silence before in s, text)] and return the passages sent."""
-    trigger, now, passages = Trigger(phrase), 0.0, []
+    gatherer, now, passages = PassageGatherer(TriggerPhrase(phrase)), 0.0, []
 
     def wait(until, speaking):
         nonlocal now
         while now < until:
             now += 0.5
-            if passage := trigger.poll(now, speaking):
+            if passage := gatherer.poll(now, speaking):
                 passages.append(passage)
 
     for silence, text in lines:
         start = now + silence
         wait(start, speaking=False)
         wait(start + speech, speaking=True)
-        trigger.feed(text, start, now)
+        gatherer.feed(text, start, now)
     wait(now + 30, speaking=False)
     return passages
 
@@ -34,7 +35,7 @@ def everything(passage):
     return " ".join(passage.before + passage.already_sent + passage.new)
 
 
-class TriggerTest(unittest.TestCase):
+class PassageGathererTest(unittest.TestCase):
     def assert_reaches_claude(self, *lines, **options):
         """Some passage must hold both the trigger and the question."""
         passages = converse(lines, **options)
@@ -88,7 +89,7 @@ class TriggerTest(unittest.TestCase):
         self.assert_reaches_claude((0, f"Então, Dante, {QUESTION}"))
 
     def test_spellings_of_the_name(self):
-        for name in ("DANTE", "Dânte", "Dantes", "Danti", "Danchi", "Dantchi"):
+        for name in ("DANTE", "Dânte", "Dantes", "Danti", "Danchi", "Dantchi", "Ganchi", "Banchi"):
             with self.subTest(name=name):
                 self.assertTrue(converse([(0, f"{name}, {QUESTION}")]))
 
@@ -103,7 +104,7 @@ class TriggerTest(unittest.TestCase):
         self.assertEqual(converse([(0, QUESTION), (2, "Diante disso, seguimos.")]), [])
 
     def test_similar_words_do_not_trigger(self):
-        for word in ("diante", "antes", "tanto", "durante", "dança"):
+        for word in ("diante", "antes", "tanto", "durante", "dança", "gente", "banco", "bando"):
             with self.subTest(word=word):
                 self.assertEqual(converse([(0, f"Isso é {word} disso.")]), [])
 
@@ -119,7 +120,3 @@ class TriggerTest(unittest.TestCase):
     def test_nonstop_talk_is_still_sent(self):
         passages = converse([(0, "Dante, escuta.")] + [(0.5, f"Parte {i}.") for i in range(40)])
         self.assertGreater(len(passages), 1)
-
-
-if __name__ == "__main__":
-    unittest.main()
