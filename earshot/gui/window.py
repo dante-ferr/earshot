@@ -1,5 +1,6 @@
 """The main window: the transcript on the left, the answers on the right."""
 
+import threading
 import time
 from pathlib import Path
 
@@ -18,6 +19,8 @@ from earshot.gui.theme import scaled
 MAX_LINES = 1000
 LANGUAGES = ["pt", "en", "es", "fr", "de", "it"]
 WHISPER_MODELS = ["large-v3", "large-v3-turbo", "medium", "small"]
+# Agent model lists (subprocess) are cached so reopening settings stays instant.
+_models_cache = {}
 
 
 def label(text="", name=None, font=None, wrap=False):
@@ -265,12 +268,17 @@ class Transcript(Panel):
 class SettingsDialog(QDialog):
     """Repository, trigger and model are saved by the CLI; the rest by the GUI."""
 
+    # Queued from a worker thread when the agent's model list is ready.
+    _models_ready = Signal(int, str, object)
+
     def __init__(self, parent, saved, prefs):
         super().__init__(parent)
         self.setWindowTitle("Earshot settings")
         self.setMinimumWidth(520)
         self.prefs = prefs
         self.saved = saved
+        self._models_request = 0
+        self._models_ready.connect(self._apply_models)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(22, 20, 22, 18)
         layout.setSpacing(16)
@@ -303,8 +311,8 @@ class SettingsDialog(QDialog):
         self.model.setEditable(True)
         self.model.lineEdit().setPlaceholderText("The agent's default")
         self.agent.currentIndexChanged.connect(self._list_models)
-        self._list_models()
         self.model.setCurrentText(saved.get("model") or "")
+        self._list_models()
         form.addRow("Model", self.model)
 
         self.language = self._combo(LANGUAGES, prefs.value("language", "pt"))
@@ -336,18 +344,44 @@ class SettingsDialog(QDialog):
         return combo
 
     def _list_models(self):
-        """The models the agent offers, if it lists them; any other name can still be typed."""
+        """Fill the model suggestions without blocking the dialog open."""
         text = self.model.currentText()
+        key = self.agent.currentData()
+        self._models_request += 1
+        request = self._models_request
+        if key in _models_cache:
+            self._apply_models(request, text, _models_cache[key])
+            return
         self.model.clear()
-        agent = AGENTS[self.agent.currentData()]
-        try:
-            models = agent().models() if hasattr(agent, "models") else []
-        except Exception:  # a listing that fails only loses the suggestions
-            models = []
+        self.model.setCurrentText(text)
+
+        def fetch():
+            agent = AGENTS[key]
+            try:
+                models = agent().models() if hasattr(agent, "models") else []
+            except Exception:  # a listing that fails only loses the suggestions
+                models = []
+            _models_cache[key] = models
+            self._models_ready.emit(request, text, models)
+
+        threading.Thread(target=fetch, daemon=True).start()
+
+    def _apply_models(self, request, text, models):
+        if request != self._models_request:
+            return
+        self.model.clear()
         for name, description in models:
             self.model.addItem(name)
             self.model.setItemData(self.model.count() - 1, description, Qt.ItemDataRole.ToolTipRole)
         self.model.setCurrentText(text)
+
+    def done(self, result):
+        self._models_request += 1  # ignore listings that finish after the dialog closes
+        try:
+            self._models_ready.disconnect(self._apply_models)
+        except (RuntimeError, TypeError):
+            pass
+        super().done(result)
 
     def _browse(self):
         start = self.repo.text() or str(Path.home())
