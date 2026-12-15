@@ -14,7 +14,7 @@ make MODEL=opus                   # answer with another model, this run only
 make AGENT=composer              # answer with Composer 2.5 (or grok, or gemini) on Cursor
 make repo                         # change the saved repository
 make trigger                      # change the saved trigger
-make model                        # pick the saved model from a list (default: sonnet)
+make model                        # pick the saved model from a list (default: haiku)
 make AGENT=grok model             # pick Grok's saved model (default: grok-4.7-high)
 make transcribe                   # only transcribe, without calling an agent
 ```
@@ -51,7 +51,7 @@ instead of printing the login command's log.
 The first run asks for the repository and the trigger (there are no defaults) and saves them in
 `~/.config/earshot/` (under `$XDG_CONFIG_HOME` if set). `make repo` and `make trigger` ask for a new
 value; `make repo REPO=~/other/project` and `make trigger TRIGGER="ok computer"` set it directly.
-The model is saved there too, separately for each agent. Until then Claude uses `sonnet`, Grok uses
+The model is saved there too, separately for each agent. Until then Claude uses `haiku`, Grok uses
 `grok-4.7-high`, Gemini uses `gemini-4-neon-high`, and Composer uses `composer-2.5`. `make model` lists the models that agent
 offers, and `make AGENT=grok MODEL=grok-4.7-xhigh model` sets one directly.
 `make ARGS='--trigger "ok computer"'` uses another trigger for a single run. Case, accents and

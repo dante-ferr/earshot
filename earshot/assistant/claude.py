@@ -32,7 +32,7 @@ def parse_models(output):
 class Claude(Agent):
     name = "Claude"
     program = "claude"
-    default_model = "sonnet"
+    default_model = "haiku"
     login_command = "claude auth login"
 
     def logged_in(self):

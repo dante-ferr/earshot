@@ -42,7 +42,7 @@ SETTINGS = {
     "repo": Setting(check_repo, "Repository to answer about (path)"),
     "trigger": Setting(check_trigger,
                        "Trigger (word or phrase that marks a question, such as your name)"),
-    "model": Setting(check_model, "Model of the agent (such as sonnet or opus)"),
+    "model": Setting(check_model, "Model of the agent (such as haiku or sonnet)"),
 }
 
 
