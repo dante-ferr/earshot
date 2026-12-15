@@ -308,10 +308,8 @@ class SettingsDialog(QDialog):
         form.addRow("Agent", self.agent)
 
         self.model = QComboBox()
-        self.model.setEditable(True)
-        self.model.lineEdit().setPlaceholderText("The agent's default")
         self.agent.currentIndexChanged.connect(self._list_models)
-        self.model.setCurrentText(saved.get("model") or "")
+        self._model_choice = saved.get("model") or ""
         self._list_models()
         form.addRow("Model", self.model)
 
@@ -338,14 +336,17 @@ class SettingsDialog(QDialog):
     @staticmethod
     def _combo(values, current):
         combo = QComboBox()
-        combo.setEditable(True)
         combo.addItems(values)
-        combo.setCurrentText(current)
+        index = combo.findText(current)
+        if index < 0 and current:
+            combo.addItem(current)
+            index = combo.count() - 1
+        combo.setCurrentIndex(max(0, index))
         return combo
 
     def _list_models(self):
-        """Fill the model suggestions without blocking the dialog open."""
-        text = self.model.currentText()
+        """Fill the model options without blocking the dialog open."""
+        text = self.model.currentText() or self._model_choice
         key = self.agent.currentData()
         self._models_request += 1
         request = self._models_request
@@ -353,14 +354,18 @@ class SettingsDialog(QDialog):
             self._apply_models(request, text, _models_cache[key])
             return
         self.model.clear()
-        self.model.setCurrentText(text)
+        if text:
+            self.model.addItem(text)
+            self.model.setCurrentIndex(0)
 
         def fetch():
             agent = AGENTS[key]
             try:
                 models = agent().models() if hasattr(agent, "models") else []
-            except Exception:  # a listing that fails only loses the suggestions
+            except Exception:  # a listing that fails only loses the options
                 models = []
+            if not models:
+                models = [(agent.default_model, "")]
             _models_cache[key] = models
             self._models_ready.emit(request, text, models)
 
@@ -369,11 +374,20 @@ class SettingsDialog(QDialog):
     def _apply_models(self, request, text, models):
         if request != self._models_request:
             return
+        if not models:
+            models = [(AGENTS[self.agent.currentData()].default_model, "")]
         self.model.clear()
+        names = {name for name, _ in models}
         for name, description in models:
             self.model.addItem(name)
             self.model.setItemData(self.model.count() - 1, description, Qt.ItemDataRole.ToolTipRole)
-        self.model.setCurrentText(text)
+        if text and text not in names:
+            self.model.insertItem(0, text)
+        default = AGENTS[self.agent.currentData()].default_model
+        pick = text if text and self.model.findText(text) >= 0 else default
+        index = self.model.findText(pick)
+        self.model.setCurrentIndex(index if index >= 0 else 0)
+        self._model_choice = self.model.currentText()
 
     def done(self, result):
         self._models_request += 1  # ignore listings that finish after the dialog closes
