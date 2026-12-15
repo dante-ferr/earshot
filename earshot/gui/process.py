@@ -84,10 +84,17 @@ class Listener(QObject):
         program, *arguments = command("--json", *args)
         process.start(program, arguments)
 
+    def _command(self, payload):
+        if self._process:
+            self._process.write((json.dumps(payload) + "\n").encode())
+
     def respond(self, line):
         """Have the agent respond to a heard line."""
-        if self._process:
-            self._process.write((json.dumps({"respond": line}) + "\n").encode())
+        self._command({"respond": line})
+
+    def ask(self):
+        """Send the speech in progress without waiting for the pause."""
+        self._command({"ask": True})
 
     def stop(self):
         process = self._process

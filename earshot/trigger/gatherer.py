@@ -34,10 +34,18 @@ class PassageGatherer:
         self._started = self._ended = 0.0
         self._triggered = False
 
-    def feed(self, text, start, end):
-        """Take in an utterance."""
+    def pending(self):
+        """The speech gathered so far and not yet sent."""
+        return " ".join(self._open)
+
+    def feed(self, text, start, end, keep=False):
+        """Take in an utterance.
+
+        With keep, it joins the passage even when the trigger was not said, because the user
+        asked to send this speech now.
+        """
         triggered = self.trigger.found_in(text)
-        if self._open or triggered or start <= self._follow_until:
+        if self._open or triggered or keep or start <= self._follow_until:
             if not self._open:
                 self._before, self._started = list(self._history), start
                 self._triggered = False

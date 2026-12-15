@@ -203,6 +203,10 @@ QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::su
 #line[asked="true"] {{ background: {c.accent_soft}; }}
 #lineNumber {{ color: {c.faint}; }}
 #lineHint {{ color: {c.accent}; }}
+#live {{ background: {c.accent_soft}; border: 1px solid {c.accent}; border-radius: 10px; }}
+#live[clickable="true"]:hover {{ background: {c.hover}; }}
+#liveTag {{ color: {c.accent}; }}
+#liveText {{ font-style: italic; }}
 
 #card {{ background: {c.raised}; border: 1px solid {c.border}; border-radius: 12px; }}
 #card[failed="true"] {{ background: {c.danger_soft}; }}

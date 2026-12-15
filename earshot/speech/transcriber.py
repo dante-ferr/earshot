@@ -2,6 +2,7 @@
 
 import ctypes
 import sys
+import threading
 from pathlib import Path
 
 from faster_whisper import WhisperModel
@@ -32,6 +33,7 @@ class Transcriber:
     def __init__(self, model, language, hint):
         self.language = language
         self.hint = hint
+        self._lock = threading.Lock()
         # Download before choosing the device, so a network failure does not look like no GPU.
         path = model if Path(model).is_dir() else download_model(model)
         try:
@@ -41,8 +43,14 @@ class Transcriber:
             print(f"warning: no GPU ({error}); using the slower CPU", file=sys.stderr)
             self.model = WhisperModel(path, device="cpu", compute_type="int8")
 
-    def transcribe(self, audio):
-        """Return the text, which may be empty."""
-        segments, _ = self.model.transcribe(audio, language=self.language, hotwords=self.hint,
-                                            condition_on_previous_text=False)
+    def transcribe(self, audio, preview=False):
+        """Return the text, which may be empty.
+
+        A preview is the speech still in progress: it decodes faster, and may be revised.
+        """
+        with self._lock:
+            segments, _ = self.model.transcribe(
+                audio, language=self.language, hotwords=self.hint,
+                condition_on_previous_text=False, beam_size=1 if preview else 5,
+                without_timestamps=preview)
         return " ".join(segment.text.strip() for segment in segments).strip()

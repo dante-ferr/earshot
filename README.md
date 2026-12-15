@@ -36,16 +36,19 @@ handler. Without it, lines are not links and typing the number still works.
 ## The window
 
 `make gui` opens a window that runs the same command line (`earshot --json`) and shows the
-transcript beside the answers. Click a line to ask about it. Settings holds the repository, trigger
+transcript beside the answers. While someone is speaking, that speech is written live at the
+bottom of the transcript; click it to ask immediately, without waiting for the pause. Click a
+finished line to ask about that line. Settings holds the repository, trigger
 and model, which it saves through the CLI, so both share them, plus the agent, spoken language,
 speech model and transcribe-only mode for the window. It uses the desktop's font (from qt6ct/qt5ct,
 KDE or GTK settings) and follows its light or dark preference; `make gui ARGS="--font 'Inter 11'"`
 or `ARGS=--theme=light` override them.
 
 `earshot --json` prints one JSON event per line (`login` while the agent signs in, then `loading`,
-`listening`, `heard` with the line number, `sending` or `responding` with a request number, then
-`answer`, `no_question` or `failed` for that request, and `error`) and reads commands such as
-`{"respond": 12}` from its input. The window opens the login page and keeps a button for it,
+`listening`, `hearing` while speech is in progress, `heard` with the line number, `sending` or
+`responding` with a request number, then `answer`, `no_question` or `failed` for that request, and
+`error`) and reads commands such as `{"respond": 12}` and `{"ask": true}` from its input. The window
+opens the login page and keeps a button for it,
 instead of printing the login command's log.
 
 The first run asks for the repository and the trigger (there are no defaults) and saves them in
@@ -72,7 +75,8 @@ starts the login when listening starts, in the terminal and in the window.
 4. From the utterance with the trigger on, the speech is gathered into a passage, which is sent once
    it goes quiet: after 2.5 s if it ends in a question mark, after 5 s otherwise, after 8 s if only
    the trigger was said. Speech that starts within 25 s of it still counts, up to 60 s after the
-   trigger, so a late question is not lost.
+   trigger, so a late question is not lost. In the window, the words show up while they are still
+   being said, and clicking that line sends the passage immediately.
 5. The chosen agent receives the passage, the 20 utterances before it, the repository's `README.md`
    and `docs/**/*.md`, and decides whether something is being asked: the question may come before or
    after the trigger, with explanations in between. If nothing is asked, earshot stays silent. It

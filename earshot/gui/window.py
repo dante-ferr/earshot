@@ -113,6 +113,52 @@ class Line(QFrame):
         super().mouseReleaseEvent(event)
 
 
+class LiveSpeech(QFrame):
+    """The speech in progress. Clicking it sends that speech now."""
+
+    clicked = Signal()
+
+    def __init__(self, font):
+        super().__init__()
+        self.setObjectName("live")
+        self.setProperty("clickable", False)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 8, 12, 10)
+        layout.setSpacing(2)
+        self.tag = label("Hearing", "liveTag", scaled(font, 0.78, QFont.Weight.DemiBold))
+        self.text = label("…", wrap=True)
+        self.text.setObjectName("liveText")
+        layout.addWidget(self.tag)
+        layout.addWidget(self.text)
+
+    def show_speech(self, text, speaking, clickable, asking=False):
+        if asking:
+            caption = "Asking…"
+        elif speaking and clickable:
+            caption = "Hearing · click to ask now"
+        elif speaking:
+            caption = "Hearing"
+        elif clickable:
+            caption = "Waiting · click to ask now"
+        else:
+            caption = "Waiting"
+        self.tag.setText(caption)
+        self.text.setText(text or "…")
+        self.setProperty("clickable", clickable and not asking)
+        self.setProperty("speaking", speaking)
+        hand = clickable and not asking
+        self.setCursor(Qt.CursorShape.PointingHandCursor if hand else Qt.CursorShape.ArrowCursor)
+        self.setToolTip("Click to ask now" if hand else "")
+        repolish(self)
+        self.show()
+
+    def mouseReleaseEvent(self, event):
+        inside = self.rect().contains(event.position().toPoint())
+        if event.button() == Qt.MouseButton.LeftButton and inside and self.property("clickable"):
+            self.clicked.emit()
+        super().mouseReleaseEvent(event)
+
+
 class Card(QFrame):
     """One answer: what was heard or clicked, then the reply."""
 
@@ -237,12 +283,17 @@ class Transcript(Panel):
     """Heard lines, following the newest unless the user scrolled up."""
 
     clicked = Signal(int)
+    ask = Signal()
 
     def __init__(self, font, agent_name):
         super().__init__(font, "Transcript", "", "")
         self.font_, self.agent_name = font, agent_name
         self.lines = {}
         self.column.setSpacing(1)
+        self.live = LiveSpeech(font)
+        self.live.clicked.connect(self.ask)
+        self.live.hide()
+        self.layout().addWidget(self.live)
         bar = self.scroll.verticalScrollBar()
         self._follow = True
         bar.valueChanged.connect(lambda value: setattr(self, "_follow", value >= bar.maximum() - 8))
@@ -261,9 +312,20 @@ class Transcript(Panel):
         for line in self.lines.values():
             line.set_clickable(clickable)
 
+    def show_live(self, text, speaking, clickable, asking=False):
+        if len(text) > 400:
+            text = "…" + text[-399:]
+        self.live.show_speech(text, speaking, clickable, asking)
+        self.empty.setVisible(False)
+
+    def hide_live(self):
+        self.live.hide()
+        self.empty.setVisible(not self.items())
+
     def clear(self):
         super().clear()
         self.lines.clear()
+        self.hide_live()
 
 
 class SettingsDialog(QDialog):
@@ -461,6 +523,7 @@ class MainWindow(QMainWindow):
         self.cards = {}  # request number -> Card
         self.saved = {}
         self.can_respond = False
+        self._asking = False
         self._login_url = None
         self._restart_pending = False
 
@@ -486,6 +549,7 @@ class MainWindow(QMainWindow):
         splitter.setChildrenCollapsible(False)
         self.transcript = Transcript(font, self._agent_name())
         self.transcript.clicked.connect(self._respond)
+        self.transcript.ask.connect(self._ask_now)
         self.answers = Panel(font, "Answers", "", "")
         splitter.addWidget(self.transcript)
         splitter.addWidget(self.answers)
@@ -572,10 +636,10 @@ class MainWindow(QMainWindow):
         if self.prefs.value("transcribe_only", False, type=bool):
             what = "Only transcribing: the agent is off."
         else:
-            what = (f"Say “{trigger}” followed by a question, or click any line to have {agent} "
-                    "respond to it.")
+            what = (f"Say “{trigger}” followed by a question. Click the live line to ask now, "
+                    f"or any line to have {agent} respond to it.")
         self.transcript.empty.setText(f"Nothing heard yet.\n{what}")
-        self.transcript.hint.setText(f"Click a line to ask {agent}" if self.can_respond else "")
+        self.transcript.hint.setText("Click the live line to ask now" if self.can_respond else "")
         self.answers.empty.setText(f"{agent}'s answers appear here.")
         self.transcript.agent_name = agent
 
@@ -702,6 +766,31 @@ class MainWindow(QMainWindow):
         self.transcript.lines[number].mark_asked()
         self.listener.respond(number)
 
+    def _ask_now(self):
+        if not (self.listener.running and self.can_respond) or self._asking:
+            return
+        self._asking = True
+        self._set_status("Asking…", self.colors.busy)
+        self.transcript.live.show_speech(self.transcript.live.text.text(), speaking=True,
+                                         clickable=False, asking=True)
+        self.listener.ask()
+
+    def _show_hearing(self, text, speaking):
+        if not text and not speaking:
+            self._asking = False
+            self.transcript.hide_live()
+            if self.listener.running:
+                self._set_status("Listening", self.colors.ok)
+            return
+        if speaking and text and not text.endswith("…"):
+            text += " …"
+        if self._asking:
+            self.transcript.show_live(text, speaking, clickable=False, asking=True)
+            self._set_status("Asking…", self.colors.busy)
+            return
+        self.transcript.show_live(text, speaking, self.can_respond)
+        self._set_status("Hearing…" if speaking else "Waiting…", self.colors.busy)
+
     # Events from the CLI
 
     def _on_event(self, event):
@@ -717,11 +806,18 @@ class MainWindow(QMainWindow):
             self._set_status("Listening", self.colors.ok)
             self.trigger_chip.setText(f"Trigger  “{event['trigger']}”")
             self._update_texts()
+        elif kind == "hearing":
+            self._show_hearing(event.get("text") or "", event.get("speaking", False))
         elif kind == "heard":
             self.transcript.add_line(event["line"], event["text"])
             self.transcript.lines[event["line"]].set_clickable(self.can_respond)
         elif kind in ("sending", "responding"):
-            tag = "Trigger" if kind == "sending" else f"Clicked · line {event['line']}"
+            if kind == "responding":
+                tag = f"Clicked · line {event['line']}"
+            elif event.get("respond"):
+                tag = "Asked now"
+            else:
+                tag = "Trigger"
             card = Card(self.font_, tag, event["text"])
             self.cards[event["request"]] = card
             self.answers.add(card, at_top=True)
@@ -738,6 +834,8 @@ class MainWindow(QMainWindow):
     def _on_stopped(self, code, message):
         self._hide_login()
         self.can_respond = False
+        self._asking = False
+        self.transcript.hide_live()
         self.transcript.set_clickable(False)
         for card in self.cards.values():
             if card._timer.isActive():

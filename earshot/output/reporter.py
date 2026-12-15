@@ -18,9 +18,13 @@ class TerminalReporter:
         self.links = links  # LinkServer, to make each line a link that asks Claude about it
         self.notifies = shutil.which("notify-send") is not None
         self._lock = threading.Lock()
+        self._live = False
 
     def _print(self, text):
         with self._lock:
+            if self._live:
+                self.stream.write("\n")
+                self._live = False
             print(text, file=self.stream, flush=True)
 
     def loading(self, whisper):
@@ -32,6 +36,25 @@ class TerminalReporter:
             how = "Click a line or type its number" if self.links else "Type a line's number"
             self._print(f"{how} and press Enter to have Claude respond to it.")
 
+    def hearing(self, text, speaking):
+        """The speech in progress, rewritten on one line. Empty and quiet clears it."""
+        if not self.stream.isatty():
+            return
+        with self._lock:
+            if not text and not speaking:
+                if self._live:
+                    self.stream.write("\n")
+                    self.stream.flush()
+                    self._live = False
+                return
+            shown = text or "…"
+            if len(shown) > 120:
+                shown = "…" + shown[-119:]
+            label = "hearing" if speaking else "waiting"
+            self.stream.write(f"\r\033[K\033[2m… {label}: {shown}\033[0m")
+            self.stream.flush()
+            self._live = True
+
     def heard(self, line, text):
         if self.links:
             # OSC 8 hyperlink: terminals that support it open the URL on click.
@@ -39,8 +62,9 @@ class TerminalReporter:
         self._print(f"\033[2m{line:>3}\033[0m · {text}" if self.stream.isatty()
                     else f"{line:>3} · {text}")
 
-    def sending(self, request, passage):
-        self._print(f"» sending: {' '.join(passage.new)}")
+    def sending(self, request, passage, respond=False):
+        verb = "asking now" if respond else "sending"
+        self._print(f"» {verb}: {' '.join(passage.new)}")
 
     def responding(self, request, line, text):
         self._print(f"» asking Claude about line {line}: {text}")
@@ -81,11 +105,14 @@ class JsonReporter:
     def listening(self, trigger, can_respond):
         self._emit("listening", trigger=trigger, can_respond=can_respond)
 
+    def hearing(self, text, speaking):
+        self._emit("hearing", text=text, speaking=speaking)
+
     def heard(self, line, text):
         self._emit("heard", line=line, text=text)
 
-    def sending(self, request, passage):
-        self._emit("sending", request=request, text=" ".join(passage.new))
+    def sending(self, request, passage, respond=False):
+        self._emit("sending", request=request, text=" ".join(passage.new), respond=respond)
 
     def responding(self, request, line, text):
         self._emit("responding", request=request, line=line, text=text)

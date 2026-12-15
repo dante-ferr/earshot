@@ -71,8 +71,9 @@ class RespondTest(unittest.TestCase):
 
     def test_commands(self):
         app = mock.Mock()
-        read_commands(io.StringIO('{"respond": 3}\nnonsense\n\n'), app, as_json=True)
+        read_commands(io.StringIO('{"respond": 3}\n{"ask": true}\nnonsense\n\n'), app, as_json=True)
         app.respond_to.assert_called_once_with(3)
+        app.ask_now.assert_called_once_with()
         app.reporter.error.assert_called_once()
         app = mock.Mock()
         read_commands(io.StringIO("4\n"), app, as_json=False)

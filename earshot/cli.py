@@ -41,8 +41,8 @@ def build_parser():
     parser.add_argument("--no-answer", action="store_true", help="only transcribe and detect")
     parser.add_argument("--json", action="store_true",
                         help="for programs such as the GUI: print events as JSON lines and read "
-                        'commands such as {"respond": LINE} from the input; never asks anything, '
-                        "and starts the login if the agent needs it")
+                        'commands such as {"respond": LINE} and {"ask": true} from the input; '
+                        "never asks anything, and starts the login if the agent needs it")
     parser.add_argument("--show-settings", action="store_true",
                         help="print the saved settings as JSON and exit")
     return parser
@@ -94,16 +94,29 @@ def change_settings(store, changes, agent_name):
 
 
 def read_commands(stream, app, as_json):
-    """Have the agent respond to the lines the user picks: their numbers, one per line."""
+    """Read commands from the input.
+
+    A line number has the agent respond to that line. JSON input also accepts {"respond": LINE}
+    and {"ask": true}, which sends the speech in progress without waiting for the pause.
+    """
     for raw in stream:
-        try:
-            line = json.loads(raw)["respond"] if as_json else raw.strip()
-            line = int(line)
-        except (ValueError, TypeError, KeyError):
-            if raw.strip():
-                app.reporter.error(f"not a command: {raw.strip()}")
+        if not raw.strip():
             continue
-        app.respond_to(line)
+        try:
+            if not as_json:
+                app.respond_to(int(raw.strip()))
+                continue
+            command = json.loads(raw)
+            if not isinstance(command, dict):
+                raise ValueError
+            if "respond" in command:
+                app.respond_to(int(command["respond"]))
+            elif command.get("ask") is True:
+                app.ask_now()
+            else:
+                raise ValueError
+        except (ValueError, TypeError, KeyError):
+            app.reporter.error(f"not a command: {raw.strip()}")
 
 
 def make_reporter(args, on_click):
