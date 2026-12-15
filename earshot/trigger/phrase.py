@@ -58,8 +58,7 @@ class TriggerPhrase:
 
     def hint(self):
         """Spelling hint for Whisper, which hears a name much more often when it sees it in use."""
-        greeting = "Oi" if self.language == "pt" else "Hi"
-        return f"{self.text}, {self.text}? {greeting}, {self.text}."
+        return f"{self.text}, {self.text}? {self.text}."
 
     def _normalize(self, text):
         text = fold(text)
