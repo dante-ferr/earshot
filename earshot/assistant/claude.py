@@ -39,13 +39,6 @@ class Claude(Agent):
         status = ["claude", "auth", "status"]
         return subprocess.run(status, capture_output=True, check=False).returncode == 0
 
-    def ensure_login(self):
-        if self.logged_in():
-            return True
-        print("Claude is not logged in. Starting the login.", flush=True)
-        subprocess.run(["claude", "auth", "login"], check=False)
-        return self.logged_in()
-
     def models(self):
         command = [
             "claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json",

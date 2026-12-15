@@ -40,3 +40,12 @@ class PickTest(unittest.TestCase):
 
     def test_asks_again_after_a_wrong_number(self):
         self.assertEqual(self.pick("7", "", "1"), "sonnet")
+
+    def test_each_agent_keeps_its_own_model(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = SettingsStore(directory)
+            store.save("model", "sonnet", "claude")
+            store.save("model", "grok-4.7-high", "grok")
+            self.assertEqual(store.saved("model", "claude"), "sonnet")
+            self.assertEqual(store.saved("model", "grok"), "grok-4.7-high")
+            self.assertIsNone(store.saved("model", "gemini"))

@@ -39,9 +39,15 @@ def saved_settings():
     return json.loads(output)
 
 
-def save_setting(key, value):
-    """Save the repository or the trigger. Return an error message, or None."""
-    succeeded, _, error = run(f"--set-{key}", value)
+def save_setting(key, value, agent=None):
+    """Save a setting through the CLI. Return an error message, or None.
+
+    A model is saved for that agent, so Claude's model is not reused for Grok or Gemini.
+    """
+    args = [f"--set-{key}", value]
+    if agent:
+        args.extend(["--agent", agent])
+    succeeded, _, error = run(*args)
     return None if succeeded else error or f"could not save the {key}"
 
 

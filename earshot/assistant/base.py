@@ -1,5 +1,6 @@
 """What every agent shares: the prompt it is given and how its reply is read."""
 
+import shlex
 import subprocess
 from abc import ABC, abstractmethod
 
@@ -35,9 +36,17 @@ class Agent(ABC):
     def logged_in(self):
         """Whether it is logged in, without asking anything."""
 
-    @abstractmethod
+    def login_notice(self):
+        """What to say before the login command runs."""
+        return f"{self.name} is not logged in. Starting the login."
+
     def ensure_login(self):
         """Open the login if there is none. Return whether it is logged in afterwards."""
+        if self.logged_in():
+            return True
+        print(self.login_notice(), flush=True)
+        subprocess.run(shlex.split(self.login_command), check=False)
+        return self.logged_in()
 
     @abstractmethod
     def command(self, system_prompt):

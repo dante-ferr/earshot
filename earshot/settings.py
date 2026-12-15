@@ -53,23 +53,29 @@ class SettingsStore:
         config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
         self.directory = Path(directory) if directory else config / "earshot"
 
-    def save(self, key, value):
+    def _path(self, key, agent=None):
+        """Where a setting is stored. Each agent keeps its own model; Claude uses `model`."""
+        if key == "model" and agent and agent != "claude":
+            return self.directory / f"model-{agent}"
+        return self.directory / key
+
+    def save(self, key, value, agent=None):
         """Check the value, then save and return it."""
         value = SETTINGS[key].check(value)
-        path = self.directory / key
+        path = self._path(key, agent)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(value + "\n")
         print(f"Saved {key} '{value}' in {path}")
         return value
 
-    def ask(self, key, options=()):
+    def ask(self, key, options=(), agent=None):
         """Ask until the answer is valid, save it and return it.
 
         With options, as (value, description), they are listed and can be picked by number.
         """
         question = SETTINGS[key].question
         if options:
-            current = self.saved(key)
+            current = self.saved(key, agent)
             width = max(len(value) for value, _ in options)
             for number, (value, description) in enumerate(options, 1):
                 mark = " (saved)" if value == current else ""
@@ -82,13 +88,13 @@ class SettingsStore:
                     if not 1 <= int(answer) <= len(options):
                         raise ValueError(f"pick a number from 1 to {len(options)}")
                     answer = options[int(answer) - 1][0]
-                return self.save(key, answer)
+                return self.save(key, answer, agent)
             except ValueError as error:
                 print(error)
 
-    def saved(self, key):
+    def saved(self, key, agent=None):
         """Return what an earlier run saved, or None if there is nothing valid."""
-        path = self.directory / key
+        path = self._path(key, agent)
         if path.is_file():
             try:
                 return SETTINGS[key].check(path.read_text())

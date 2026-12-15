@@ -213,6 +213,7 @@ QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::su
 #errorText {{ color: {c.danger}; }}
 
 #banner {{ background: {c.danger_soft}; border: 1px solid {c.danger}; border-radius: 10px; }}
+#loginBanner {{ background: {c.accent_soft}; border: 1px solid {c.accent}; border-radius: 10px; }}
 #bannerText {{ color: {c.text}; }}
 
 QPushButton {{ background: {c.raised}; border: 1px solid {c.border}; border-radius: 8px;

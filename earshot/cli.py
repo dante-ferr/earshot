@@ -2,9 +2,14 @@
 
 import argparse
 import json
+import os
+import re
+import shlex
 import shutil
+import subprocess
 import sys
 import threading
+import time
 
 from earshot.assistant import AGENTS
 from earshot.output.reporter import JsonReporter, TerminalReporter
@@ -36,18 +41,56 @@ def build_parser():
     parser.add_argument("--no-answer", action="store_true", help="only transcribe and detect")
     parser.add_argument("--json", action="store_true",
                         help="for programs such as the GUI: print events as JSON lines and read "
-                        'commands such as {"respond": LINE} from the input; never asks anything')
+                        'commands such as {"respond": LINE} from the input; never asks anything, '
+                        "and starts the login if the agent needs it")
     parser.add_argument("--show-settings", action="store_true",
                         help="print the saved settings as JSON and exit")
     return parser
 
 
-def change_settings(store, changes, agent):
+_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def run_login(agent):
+    """Start the login when needed, and report each line as a JSON event.
+
+    The GUI reads these events. The login command's own output (the browser link included) is
+    forwarded the same way. Return whether the agent is logged in afterwards.
+    """
+    if agent.logged_in():
+        return True
+    emit(agent.login_notice())
+    # The window opens the page itself. Leaving this unset makes the CLI open a second one.
+    environment = os.environ.copy()
+    environment["NO_OPEN_BROWSER"] = "1"
+    process = subprocess.Popen(shlex.split(agent.login_command), stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                               env=environment)
+    try:
+        for line in process.stdout:
+            if text := _ANSI.sub("", line).strip():
+                emit(text)
+        process.wait()
+    except KeyboardInterrupt:
+        process.terminate()
+        process.wait(timeout=5)
+        raise
+    finally:
+        process.stdout.close()
+    return agent.logged_in()
+
+
+def emit(message):
+    print(json.dumps({"event": "login", "time": time.time(), "message": message}), flush=True)
+
+
+def change_settings(store, changes, agent_name):
+    agent = AGENTS[agent_name]()
     for key, value in changes.items():
         if value:
-            store.save(key, value)
+            store.save(key, value, agent_name)
         else:
-            store.ask(key, agent.models() if key == "model" else ())
+            store.ask(key, agent.models() if key == "model" else (), agent_name)
 
 
 def read_commands(stream, app, as_json):
@@ -84,14 +127,17 @@ def main():
     store = SettingsStore()
 
     if args.show_settings:
-        print(json.dumps({key: store.saved(key) for key in SETTINGS}))
+        shown = {key: store.saved(key) for key in SETTINGS if key != "model"}
+        shown["models"] = {name: store.saved("model", name) for name in AGENTS}
+        shown["model"] = shown["models"][args.agent]
+        print(json.dumps(shown))
         return
 
     changes = {"repo": args.set_repo, "trigger": args.set_trigger, "model": args.set_model}
     changes = {key: value for key, value in changes.items() if value is not None}
     if changes:
         try:
-            change_settings(store, changes, AGENTS[args.agent]())
+            change_settings(store, changes, args.agent)
         except ValueError as error:
             parser.error(str(error))
         except EOFError:
@@ -99,7 +145,7 @@ def main():
         return
 
     try:
-        model = (store.saved("model") if args.model is None
+        model = (store.saved("model", args.agent) if args.model is None
                  else SETTINGS["model"].check(args.model))
     except ValueError as error:
         parser.error(str(error))
@@ -119,9 +165,11 @@ def main():
     if not (repo and phrase):
         parser.error("nothing saved and no input to ask: pass the repository and --trigger")
 
-    # Now, rather than failing on the first question.
+    # Now, rather than failing on the first question. JSON mode cannot ask on its input, but it
+    # can still open the login, which the GUI shows.
     if not args.no_answer:
-        if not (agent.logged_in() if args.json else agent.ensure_login()):
+        signed_in = run_login(agent) if args.json else agent.ensure_login()
+        if not signed_in:
             parser.error(f"{agent.name} is not logged in: run '{agent.login_command}'")
 
     app = None

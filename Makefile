@@ -44,4 +44,4 @@ setup: ## Install the libraries, the speech model and the terminal links
 
 help: ## List the targets
 	@grep -E '^[a-z]+:.*##' $(MAKEFILE_LIST) | sed 's/:.*## /\t/'
-	@echo 'Variables: REPO=path TRIGGER="text" WHISPER=$(WHISPER) AGENT=claude MODEL=sonnet ARGS="--trigger Ana"'
+	@echo 'Variables: REPO=path TRIGGER="text" WHISPER=$(WHISPER) AGENT=claude|grok|gemini|composer MODEL=sonnet ARGS="--trigger Ana"'

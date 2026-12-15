@@ -4,8 +4,8 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, Qt, QTimer, Signal
-from PySide6.QtGui import QFont, QGuiApplication, QKeySequence, QShortcut
+from PySide6.QtCore import QSettings, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QFont, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame,
     QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton, QScrollArea,
@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 
 from earshot.assistant import AGENTS
 from earshot.gui import process
+from earshot.gui.login import login_url
 from earshot.gui.theme import scaled
 
 MAX_LINES = 1000
@@ -308,8 +309,12 @@ class SettingsDialog(QDialog):
         form.addRow("Agent", self.agent)
 
         self.model = QComboBox()
+        self._draft = dict(saved.get("models") or {})
+        if not self._draft.get("claude") and saved.get("model"):
+            self._draft["claude"] = saved["model"]
+        self._agent_key = self.agent.currentData()
+        self._model_choice = self._draft.get(self._agent_key) or ""
         self.agent.currentIndexChanged.connect(self._list_models)
-        self._model_choice = saved.get("model") or ""
         self._list_models()
         form.addRow("Model", self.model)
 
@@ -323,8 +328,8 @@ class SettingsDialog(QDialog):
         form.addRow("", self.transcribe_only)
         layout.addLayout(form)
 
-        hint = label("Repository, trigger and model are shared with the command line.",
-                     "formHint", wrap=True)
+        hint = label("Repository and trigger are shared with the command line. "
+                     "Each agent keeps its own model.", "formHint", wrap=True)
         layout.addWidget(hint)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save
                                         | QDialogButtonBox.StandardButton.Cancel)
@@ -346,8 +351,15 @@ class SettingsDialog(QDialog):
 
     def _list_models(self):
         """Fill the model options without blocking the dialog open."""
-        text = self.model.currentText() or self._model_choice
         key = self.agent.currentData()
+        if self._agent_key != key:
+            chosen = self.model.currentText().strip()
+            if chosen:
+                self._draft[self._agent_key] = chosen
+            self._agent_key = key
+            self._model_choice = self._draft.get(key) or ""
+            self.model.clear()
+        text = self.model.currentText() or self._model_choice
         self._models_request += 1
         request = self._models_request
         if key in _models_cache:
@@ -403,14 +415,22 @@ class SettingsDialog(QDialog):
             self.repo.setText(path)
 
     def _save(self):
-        changes = {"repo": self.repo.text().strip(), "trigger": self.trigger.text().strip(),
-                   "model": self.model.currentText().strip()}
+        changes = {"repo": self.repo.text().strip(), "trigger": self.trigger.text().strip()}
         for key, value in changes.items():
-            if key != "model" and not value:
+            if not value:
                 QMessageBox.warning(self, "Earshot", f"The {key} is needed.")
                 return
-            if value and value != self.saved.get(key):
+            if value != self.saved.get(key):
                 if error := process.save_setting(key, value):
+                    QMessageBox.warning(self, "Earshot", error)
+                    return
+        self._draft[self.agent.currentData()] = self.model.currentText().strip()
+        original = dict(self.saved.get("models") or {})
+        if not original.get("claude") and self.saved.get("model"):
+            original["claude"] = self.saved["model"]
+        for agent, value in self._draft.items():
+            if value and value != (original.get(agent) or ""):
+                if error := process.save_setting("model", value, agent):
                     QMessageBox.warning(self, "Earshot", error)
                     return
         self.prefs.setValue("agent", self.agent.currentData())
@@ -431,6 +451,7 @@ class MainWindow(QMainWindow):
         self.cards = {}  # request number -> Card
         self.saved = {}
         self.can_respond = False
+        self._login_url = None
 
         self.setWindowTitle("Earshot")
         self.resize(1180, 760)
@@ -445,6 +466,8 @@ class MainWindow(QMainWindow):
         body = QVBoxLayout()
         body.setContentsMargins(16, 14, 16, 16)
         body.setSpacing(12)
+        self.login_banner = self._login_banner()
+        body.addWidget(self.login_banner)
         self.banner = self._banner()
         body.addWidget(self.banner)
         splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -497,6 +520,22 @@ class MainWindow(QMainWindow):
         row.addWidget(self.start)
         return header
 
+    def _login_banner(self):
+        banner = QFrame()
+        banner.setObjectName("loginBanner")
+        row = QHBoxLayout(banner)
+        row.setContentsMargins(14, 10, 10, 10)
+        row.setSpacing(12)
+        self.login_text = label("", "bannerText", wrap=True)
+        row.addWidget(self.login_text, 1)
+        self.login_button = QPushButton("Open login page")
+        self.login_button.setObjectName("primary")
+        self.login_button.clicked.connect(self._open_login)
+        self.login_button.hide()
+        row.addWidget(self.login_button, 0, Qt.AlignmentFlag.AlignVCenter)
+        banner.hide()
+        return banner
+
     def _banner(self):
         banner = QFrame()
         banner.setObjectName("banner")
@@ -548,6 +587,31 @@ class MainWindow(QMainWindow):
         self.banner_text.setText(message)
         self.banner.show()
 
+    def _show_login(self, message):
+        """One prompt and a button, instead of the login command's own log."""
+        url = login_url(message)
+        if url and url != self._login_url:
+            self._login_url = url
+            self.login_button.show()
+            QDesktopServices.openUrl(QUrl(url))
+        agent = self._agent_name()
+        if self._login_url:
+            self.login_text.setText(
+                f"Sign in through your browser to use {agent}. Earshot continues when that finishes.")
+        else:
+            self.login_text.setText(f"Starting the {agent} login…")
+        self._set_status("Waiting for login…", self.colors.busy)
+        self.login_banner.show()
+
+    def _open_login(self):
+        if self._login_url:
+            QDesktopServices.openUrl(QUrl(self._login_url))
+
+    def _hide_login(self):
+        self._login_url = None
+        self.login_button.hide()
+        self.login_banner.hide()
+
     # Actions
 
     def _open_settings(self):
@@ -578,6 +642,7 @@ class MainWindow(QMainWindow):
         if self.prefs.value("transcribe_only", False, type=bool):
             args.append("--no-answer")
         self.banner.hide()
+        self._hide_login()
         self.transcript.clear()  # line numbers start again with each run
         self.listener.start(args)
         self._set_status("Starting…", self.colors.busy)
@@ -595,9 +660,13 @@ class MainWindow(QMainWindow):
 
     def _on_event(self, event):
         kind = event["event"]
-        if kind == "loading":
+        if kind == "login":
+            self._show_login(event["message"])
+        elif kind == "loading":
             self._set_status(f"Loading the {event['whisper']} speech model…", self.colors.busy)
         elif kind == "listening":
+            self.banner.hide()
+            self._hide_login()
             self.can_respond = event.get("can_respond", False)
             self._set_status("Listening", self.colors.ok)
             self.trigger_chip.setText(f"Trigger  “{event['trigger']}”")
@@ -621,6 +690,7 @@ class MainWindow(QMainWindow):
             self._show_error(event["message"])
 
     def _on_stopped(self, code, message):
+        self._hide_login()
         self.can_respond = False
         self.transcript.set_clickable(False)
         self._update_texts()
